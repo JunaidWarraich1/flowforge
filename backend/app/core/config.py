@@ -7,6 +7,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 class Settings(BaseSettings):
     APP_NAME: str = "FlowForge"
     ENVIRONMENT: str = "development"
+    ENABLE_CODE_NODE: bool = False
     DATABASE_URL: str = "sqlite+aiosqlite:///./flowforge.db"
 
     JWT_SECRET_KEY: str = "change-me-to-a-random-64-char-string-in-production"

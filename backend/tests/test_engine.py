@@ -272,3 +272,12 @@ async def test_workflow_executor_branching(
     assert node_execs["node_cond"].status == NodeExecutionStatus.COMPLETED
     assert node_execs["node_true"].status == NodeExecutionStatus.COMPLETED
     assert node_execs["node_false"].status == NodeExecutionStatus.SKIPPED
+
+@pytest.mark.asyncio
+async def test_code_node_is_disabled_by_default(monkeypatch):
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "ENABLE_CODE_NODE", False)
+    node = CodeNode()
+    with pytest.raises(ValueError, match="disabled"):
+        await node.execute({}, {"code": "1 + 1"})

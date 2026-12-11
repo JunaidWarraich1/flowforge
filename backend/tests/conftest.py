@@ -15,6 +15,7 @@ from sqlalchemy.pool import StaticPool
 # Set test environment
 os.environ["ENVIRONMENT"] = "testing"
 os.environ["JWT_SECRET_KEY"] = "test-secret-key-for-flowforge-backend-tests-only"
+os.environ["ENABLE_CODE_NODE"] = "true"
 
 import app.db.session as session_module
 import app.services.engine.executor as executor_module

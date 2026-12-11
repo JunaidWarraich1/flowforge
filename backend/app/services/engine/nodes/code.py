@@ -1,6 +1,7 @@
 import asyncio
 from typing import Any
 
+from app.core.config import settings
 from app.services.engine.nodes.base import BaseNode
 
 SAFE_BUILTINS = {
@@ -38,6 +39,8 @@ class CodeNode(BaseNode):
         input_data: dict[str, Any],
         config: dict[str, Any],
     ) -> dict[str, Any]:
+        if not settings.ENABLE_CODE_NODE:
+            raise ValueError("Code node is disabled. Set ENABLE_CODE_NODE=true to enable it.")
         code_str = config.get("code", "").strip()
         if not code_str:
             return {"result": None}
