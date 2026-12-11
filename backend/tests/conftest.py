@@ -16,7 +16,7 @@ from sqlalchemy.pool import StaticPool
 os.environ["ENVIRONMENT"] = "testing"
 os.environ["JWT_SECRET_KEY"] = "test-secret-key-for-flowforge-backend-tests-only"
 os.environ["ENABLE_CODE_NODE"] = "true"
-
+os.environ["DATABASE_URL"] = "sqlite+aiosqlite:///:memory:"
 import app.db.session as session_module
 import app.services.engine.executor as executor_module
 from app.api.deps import get_db

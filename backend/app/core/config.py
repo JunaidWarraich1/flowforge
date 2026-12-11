@@ -8,15 +8,22 @@ class Settings(BaseSettings):
     APP_NAME: str = "FlowForge"
     ENVIRONMENT: str = "development"
     ENABLE_CODE_NODE: bool = False
-    DATABASE_URL: str = "sqlite+aiosqlite:///./flowforge.db"
+    DATABASE_URL: str
 
-    JWT_SECRET_KEY: str = "change-me-to-a-random-64-char-string-in-production"
+    JWT_SECRET_KEY: str
     JWT_ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 30
     REFRESH_TOKEN_EXPIRE_DAYS: int = 7
 
     BACKEND_CORS_ORIGINS: list[str] = ["http://localhost:5173", "http://localhost:3000"]
-
+    @field_validator("JWT_SECRET_KEY")
+    @classmethod
+    def jwt_secret_must_be_strong(cls,v:str)->str:
+        if len(v)<32 or v.lower().startswith("change-me"):
+            raise ValueError(
+                "JWT_SECRET_KEY must be at least 32 characters and not a placeholder"
+            )
+        return v
     @field_validator("BACKEND_CORS_ORIGINS", mode="before")
     @classmethod
     def assemble_cors_origins(cls, v: str | list[str]) -> list[str]:
