@@ -34,6 +34,8 @@ async def get_current_user(
     )
     try:
         payload = decode_token(token)
+        if payload.get("type") != "access":
+            raise credentials_exception
         user_id_raw: str = payload.get("sub")
         if user_id_raw is None:
             raise credentials_exception

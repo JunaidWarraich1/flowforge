@@ -27,6 +27,9 @@ async def execution_websocket(
 
     try:
         payload = decode_token(token)
+        if payload.get("type") != "access":
+            await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
+            return
         user_id_raw = payload.get("sub")
         if not user_id_raw:
             await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
