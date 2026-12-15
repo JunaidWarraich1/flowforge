@@ -5,7 +5,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from fastapi import WebSocket
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 import app.db.session as db_session_module
@@ -20,6 +20,12 @@ from app.services.engine.graph import WorkflowGraph
 from app.services.engine.nodes import get_node_handler
 
 logger = logging.getLogger("flowforge.engine.executor")
+
+TERMINAL_STATUSES = (
+    ExecutionStatus.COMPLETED,
+    ExecutionStatus.FAILED,
+    ExecutionStatus.CANCELLED,
+)
 
 
 class ConnectionManager:
@@ -145,6 +151,12 @@ class WorkflowExecutor:
         topological_order = graph.get_topological_order()
 
         for node_id in topological_order:
+            if await self._is_cancelled():
+                logger.info(
+                    f"Execution {self.execution_id} was cancelled, stopping before {node_id}"
+                )
+                return
+
             node_def = nodes[node_id]
             node_type = node_def.get("type", "unknown")
             node_data = node_def.get("data", {}) or {}
@@ -340,17 +352,43 @@ class WorkflowExecutor:
             },
         )
 
+    async def _is_cancelled(self) -> bool:
+        async with self.session_factory() as session:
+            result = await session.execute(
+                select(Execution.status).where(Execution.id == self.execution_id)
+            )
+            return result.scalar_one_or_none() == ExecutionStatus.CANCELLED
+
+    async def _finish_execution(
+        self,
+        status: ExecutionStatus,
+        finished_at: datetime,
+        error_msg: str | None = None,
+    ) -> bool:
+        """Set the final status only if the execution is not already finished.
+
+        The check and the write are one UPDATE statement, so a cancel that is
+        committed at any moment cannot be overwritten. Returns True if a row changed.
+        """
+        values: dict[str, Any] = {"status": status, "finished_at": finished_at}
+        if error_msg is not None:
+            values["error"] = error_msg
+        async with self.session_factory() as session:
+            result = await session.execute(
+                update(Execution)
+                .where(
+                    Execution.id == self.execution_id,
+                    Execution.status.not_in(TERMINAL_STATUSES),
+                )
+                .values(**values)
+            )
+            await session.commit()
+            return result.rowcount > 0
+
     async def _fail_execution(self, error_msg: str) -> None:
         now_utc = datetime.now(UTC)
-        async with self.session_factory() as session:
-            stmt = select(Execution).where(Execution.id == self.execution_id)
-            res = await session.execute(stmt)
-            execution = res.scalar_one_or_none()
-            if execution:
-                execution.status = ExecutionStatus.FAILED
-                execution.error = error_msg
-                execution.finished_at = now_utc
-                await session.commit()
+        if not await self._finish_execution(ExecutionStatus.FAILED, now_utc, error_msg):
+            return
 
         await ws_manager.broadcast(
             self.str_execution_id,
@@ -366,14 +404,8 @@ class WorkflowExecutor:
 
     async def _complete_execution(self) -> None:
         now_utc = datetime.now(UTC)
-        async with self.session_factory() as session:
-            stmt = select(Execution).where(Execution.id == self.execution_id)
-            res = await session.execute(stmt)
-            execution = res.scalar_one_or_none()
-            if execution:
-                execution.status = ExecutionStatus.COMPLETED
-                execution.finished_at = now_utc
-                await session.commit()
+        if not await self._finish_execution(ExecutionStatus.COMPLETED, now_utc):
+            return
 
         await ws_manager.broadcast(
             self.str_execution_id,
