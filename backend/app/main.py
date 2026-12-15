@@ -18,6 +18,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
             await conn.run_sync(Base.metadata.create_all)
     except Exception as e:
         import logging
+
         logging.getLogger("uvicorn").warning(f"Database startup sync: {e}")
     yield
     # Cleanup database engine on shutdown
@@ -64,6 +65,7 @@ async def health_check() -> dict:
     db_type = "sqlite" if "sqlite" in clean_db_url else "postgresql"
     try:
         from sqlalchemy import text
+
         async with engine.connect() as conn:
             await conn.execute(text("SELECT 1"))
     except Exception as exc:

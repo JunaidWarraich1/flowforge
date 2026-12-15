@@ -192,9 +192,7 @@ async def test_log_node():
 
 
 @pytest.mark.asyncio
-async def test_workflow_executor_branching(
-    db_session: AsyncSession, test_user: User
-):
+async def test_workflow_executor_branching(db_session: AsyncSession, test_user: User):
     # Workflow graph with condition node:
     # trigger -> condition -> (branch true: log_success)
     #                      -> (branch false: log_failure)
@@ -272,6 +270,7 @@ async def test_workflow_executor_branching(
     assert node_execs["node_cond"].status == NodeExecutionStatus.COMPLETED
     assert node_execs["node_true"].status == NodeExecutionStatus.COMPLETED
     assert node_execs["node_false"].status == NodeExecutionStatus.SKIPPED
+
 
 @pytest.mark.asyncio
 async def test_code_node_is_disabled_by_default(monkeypatch):

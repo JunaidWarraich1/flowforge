@@ -23,9 +23,23 @@ class ConditionNode(BaseNode):
         elif operator == "not_exists":
             result = actual is None
         elif operator == "eq":
-            result = str(actual) == str(expected) if (isinstance(actual, (int, float, str)) and isinstance(expected, (int, float, str))) else actual == expected
+            result = (
+                str(actual) == str(expected)
+                if (
+                    isinstance(actual, (int, float, str))
+                    and isinstance(expected, (int, float, str))
+                )
+                else actual == expected
+            )
         elif operator == "neq":
-            result = str(actual) != str(expected) if (isinstance(actual, (int, float, str)) and isinstance(expected, (int, float, str))) else actual != expected
+            result = (
+                str(actual) != str(expected)
+                if (
+                    isinstance(actual, (int, float, str))
+                    and isinstance(expected, (int, float, str))
+                )
+                else actual != expected
+            )
         elif operator == "gt":
             result = float(actual) > float(expected)
         elif operator == "lt":

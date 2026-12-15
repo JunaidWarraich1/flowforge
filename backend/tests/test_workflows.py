@@ -14,9 +14,7 @@ async def test_create_workflow(client: AsyncClient, auth_headers: dict):
         "name": "Customer Onboarding Workflow",
         "description": "Handles new customer setup",
         "graph": {
-            "nodes": [
-                {"id": "node_1", "type": "trigger", "data": {"config": {}}}
-            ],
+            "nodes": [{"id": "node_1", "type": "trigger", "data": {"config": {}}}],
             "edges": [],
         },
     }

@@ -46,7 +46,16 @@ class CodeNode(BaseNode):
             return {"result": None}
 
         # Check for disallowed constructs
-        disallowed = ["import ", "__import__", "exec(", "eval(", "open(", "os.", "sys.", "subprocess"]
+        disallowed = [
+            "import ",
+            "__import__",
+            "exec(",
+            "eval(",
+            "open(",
+            "os.",
+            "sys.",
+            "subprocess",
+        ]
         for bad in disallowed:
             if bad in code_str:
                 raise ValueError(f"Disallowed token in code execution: '{bad.strip()}'")

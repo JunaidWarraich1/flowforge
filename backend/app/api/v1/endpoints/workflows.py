@@ -25,11 +25,7 @@ router = APIRouter(prefix="/workflows", tags=["workflows"])
 
 def escape_like_expression(term: str) -> str:
     """Safely escape SQL LIKE wildcards."""
-    return (
-        term.replace("\\", "\\\\")
-        .replace("%", "\\%")
-        .replace("_", "\\_")
-    )
+    return term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 
 @router.get(

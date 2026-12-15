@@ -1,4 +1,3 @@
-
 from fastapi import APIRouter, Depends
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -42,12 +41,8 @@ async def get_dashboard_stats(
     exec_rows = exec_res.all()
 
     total_executions = len(exec_rows)
-    successful_executions = sum(
-        1 for ex, _ in exec_rows if ex.status == ExecutionStatus.COMPLETED
-    )
-    failed_executions = sum(
-        1 for ex, _ in exec_rows if ex.status == ExecutionStatus.FAILED
-    )
+    successful_executions = sum(1 for ex, _ in exec_rows if ex.status == ExecutionStatus.COMPLETED)
+    failed_executions = sum(1 for ex, _ in exec_rows if ex.status == ExecutionStatus.FAILED)
 
     # Calculate average execution time in ms for completed runs
     durations = []

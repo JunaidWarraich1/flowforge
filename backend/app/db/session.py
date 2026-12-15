@@ -16,7 +16,9 @@ raw_db_url = settings.DATABASE_URL
 
 # In serverless environments (Vercel, AWS Lambda), the root filesystem is read-only.
 # If using SQLite default, redirect to /tmp so writes succeed.
-if raw_db_url.startswith("sqlite") and (os.environ.get("VERCEL") or os.environ.get("AWS_LAMBDA_FUNCTION_NAME")):
+if raw_db_url.startswith("sqlite") and (
+    os.environ.get("VERCEL") or os.environ.get("AWS_LAMBDA_FUNCTION_NAME")
+):
     clean_db_url = "sqlite+aiosqlite:////tmp/flowforge.db"
 else:
     clean_db_url = raw_db_url

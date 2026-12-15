@@ -21,10 +21,7 @@ class HttpRequestNode(BaseNode):
 
         method = config.get("method", "GET").upper()
         raw_headers = config.get("headers", {}) or {}
-        headers = {
-            k: interpolate_template(str(v), input_data)
-            for k, v in raw_headers.items()
-        }
+        headers = {k: interpolate_template(str(v), input_data) for k, v in raw_headers.items()}
 
         raw_body = config.get("body")
         data = None

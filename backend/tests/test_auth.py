@@ -106,10 +106,9 @@ async def test_get_current_user_unauthorized(client: AsyncClient):
     response = await client.get("/api/v1/auth/me")
     assert response.status_code == 401
 
+
 @pytest.mark.asyncio
-async def test_refresh_token_is_rejected_on_protected_routes(
-    client: AsyncClient, test_user: User
-):
+async def test_refresh_token_is_rejected_on_protected_routes(client: AsyncClient, test_user: User):
     from app.core.security import create_access_token, create_refresh_token
 
     refresh_token = create_refresh_token(subject=str(test_user.id))

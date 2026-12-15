@@ -34,9 +34,8 @@ async def list_executions(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> ExecutionListResponse:
-    query = (
-        select(Execution, Workflow.name.label("workflow_name"))
-        .join(Workflow, Execution.workflow_id == Workflow.id)
+    query = select(Execution, Workflow.name.label("workflow_name")).join(
+        Workflow, Execution.workflow_id == Workflow.id
     )
     count_query = select(func.count(Execution.id)).join(
         Workflow, Execution.workflow_id == Workflow.id
@@ -68,9 +67,7 @@ async def list_executions(
     for execution, wf_name in rows:
         duration_ms = None
         if execution.started_at and execution.finished_at:
-            duration_ms = int(
-                (execution.finished_at - execution.started_at).total_seconds() * 1000
-            )
+            duration_ms = int((execution.finished_at - execution.started_at).total_seconds() * 1000)
 
         items.append(
             ExecutionSummary(
@@ -124,10 +121,7 @@ async def get_execution(
             detail="Execution not found",
         )
 
-    node_resps = [
-        NodeExecutionResponse.model_validate(ne)
-        for ne in execution.node_executions
-    ]
+    node_resps = [NodeExecutionResponse.model_validate(ne) for ne in execution.node_executions]
 
     return ExecutionResponse(
         id=execution.id,
@@ -188,10 +182,7 @@ async def cancel_execution(
     await db.commit()
     await db.refresh(execution)
 
-    node_resps = [
-        NodeExecutionResponse.model_validate(ne)
-        for ne in execution.node_executions
-    ]
+    node_resps = [NodeExecutionResponse.model_validate(ne) for ne in execution.node_executions]
 
     return ExecutionResponse(
         id=execution.id,

@@ -70,10 +70,7 @@ class WorkflowExecutor:
     async def run(self) -> None:
         """Main execution loop for a workflow execution."""
         async with self.session_factory() as session:
-            stmt = (
-                select(Execution)
-                .where(Execution.id == self.execution_id)
-            )
+            stmt = select(Execution).where(Execution.id == self.execution_id)
             result = await session.execute(stmt)
             execution = result.scalar_one_or_none()
 
@@ -208,15 +205,11 @@ class WorkflowExecutor:
                 if node_type == "condition":
                     active_branches[node_id] = output.get("branch", "true")
 
-                await self._record_node_completed(
-                    node_exec_id, node_id, output, duration_ms
-                )
+                await self._record_node_completed(node_exec_id, node_id, output, duration_ms)
             except Exception as e:
                 duration_ms = int((time.perf_counter() - start_time) * 1000)
                 logger.exception(f"Error executing node {node_id} ({node_type}): {e}")
-                await self._record_node_failed(
-                    node_exec_id, node_id, str(e), duration_ms
-                )
+                await self._record_node_failed(node_exec_id, node_id, str(e), duration_ms)
                 await self._fail_execution(f"Node '{node_id}' failed: {e}")
                 return
 
