@@ -63,3 +63,5 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: docker compose build
+        env:
+          JWT_SECRET_KEY: ci-only-docker-build-secret-0123456789-abcdefghij
