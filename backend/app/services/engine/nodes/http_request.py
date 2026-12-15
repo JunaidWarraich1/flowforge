@@ -1,9 +1,16 @@
+import asyncio
 import json
 from typing import Any
 
 import httpx
 
 from app.services.engine.nodes.base import BaseNode, interpolate_template
+from app.services.engine.nodes.url_safety import check_url_is_public
+
+MAX_REDIRECTS = 5
+MAX_RESPONSE_BYTES = 1_000_000
+MAX_TIMEOUT_SECONDS = 30.0
+REDIRECT_STATUSES_TO_GET = (301, 302, 303)
 
 
 class HttpRequestNode(BaseNode):
@@ -38,25 +45,68 @@ class HttpRequestNode(BaseNode):
                 json_body = raw_body
 
         timeout_seconds = float(config.get("timeout_seconds", 30))
+        if timeout_seconds <= 0:
+            raise ValueError("timeout_seconds must be greater than 0")
+        timeout_seconds = min(timeout_seconds, MAX_TIMEOUT_SECONDS)
 
-        async with httpx.AsyncClient(timeout=timeout_seconds, follow_redirects=True) as client:
-            response = await client.request(
-                method=method,
-                url=url,
-                headers=headers,
-                json=json_body if json_body is not None else None,
-                content=data if data is not None else None,
-            )
+        # Redirects are followed by hand so that EVERY hop is checked, not only the first URL.
+        async with httpx.AsyncClient(timeout=timeout_seconds, follow_redirects=False) as client:
+            current_url = url
+            for _ in range(MAX_REDIRECTS + 1):
+                # getaddrinfo blocks, so run it in a thread to keep the event loop free.
+                await asyncio.to_thread(check_url_is_public, current_url)
 
-            try:
-                response_json = response.json()
-            except Exception:
-                response_json = None
+                async with client.stream(
+                    method=method,
+                    url=current_url,
+                    headers=headers,
+                    json=json_body,
+                    content=data,
+                ) as response:
+                    if response.is_redirect:
+                        next_url = httpx.URL(current_url).join(response.headers["location"])
+                        if _origin(next_url) != _origin(httpx.URL(current_url)):
+                            headers = {
+                                k: v
+                                for k, v in headers.items()
+                                if k.lower() not in ("authorization", "cookie")
+                            }
+                        if response.status_code in REDIRECT_STATUSES_TO_GET and method != "GET":
+                            method = "GET"
+                            json_body = None
+                            data = None
+                        current_url = str(next_url)
+                        continue
 
-            return {
-                "status_code": response.status_code,
-                "headers": dict(response.headers),
-                "data": response_json if response_json is not None else response.text,
-                "text": response.text,
-                "ok": response.is_success,
-            }
+                    content = await _read_limited(response)
+                    text = content.decode(response.encoding or "utf-8", errors="replace")
+                    try:
+                        response_json = json.loads(text)
+                    except Exception:
+                        response_json = None
+
+                    return {
+                        "status_code": response.status_code,
+                        "headers": dict(response.headers),
+                        "data": response_json if response_json is not None else text,
+                        "text": text,
+                        "ok": response.is_success,
+                    }
+
+        raise ValueError(f"Too many redirects (more than {MAX_REDIRECTS})")
+
+
+def _origin(url: httpx.URL) -> tuple[str, str, int | None]:
+    return (url.scheme, url.host, url.port)
+
+
+async def _read_limited(response: httpx.Response) -> bytes:
+    """Read the response body, stopping as soon as it is larger than MAX_RESPONSE_BYTES."""
+    chunks: list[bytes] = []
+    total = 0
+    async for chunk in response.aiter_bytes():
+        total += len(chunk)
+        if total > MAX_RESPONSE_BYTES:
+            raise ValueError(f"Response body is larger than {MAX_RESPONSE_BYTES} bytes")
+        chunks.append(chunk)
+    return b"".join(chunks)
