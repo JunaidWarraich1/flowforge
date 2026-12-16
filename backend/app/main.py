@@ -6,20 +6,12 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.v1.router import api_router
 from app.core.config import settings
-from app.db.base import Base
 from app.db.session import clean_db_url, engine
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
-    # Initialize database tables on startup
-    try:
-        async with engine.begin() as conn:
-            await conn.run_sync(Base.metadata.create_all)
-    except Exception as e:
-        import logging
-
-        logging.getLogger("uvicorn").warning(f"Database startup sync: {e}")
+    # Tables are created by Alembic migrations (alembic upgrade head), never at startup.
     yield
     # Cleanup database engine on shutdown
     try:
