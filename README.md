@@ -1,20 +1,18 @@
-# FlowForge — Distributed Visual Workflow Automation Engine
+# FlowForge — Visual Workflow Automation Engine
 
 [![CI](https://github.com/JunaidWarraich1/flowforge/actions/workflows/ci.yml/badge.svg)](https://github.com/JunaidWarraich1/flowforge/actions)
-[![License: MIT](https://img.shields.io/badge/License-MIT-purple.svg)](https://opensource.org/licenses/MIT)
 [![Python 3.11+](https://img.shields.io/badge/Python-3.11+-blue.svg)](https://www.python.org/)
-[![FastAPI](https://img.shields.io/badge/FastAPI-0.115+-009688.svg)](https://fastapi.tiangolo.com)
+[![FastAPI](https://img.shields.io/badge/FastAPI-0.141+-009688.svg)](https://fastapi.tiangolo.com)
 [![React 18](https://img.shields.io/badge/React-18-61DAFB.svg)](https://react.dev)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.5+-3178C6.svg)](https://www.typescriptlang.org/)
-[![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16-336791.svg)](https://www.postgresql.org/)
 
-**FlowForge** is an event-driven visual workflow orchestration platform engineered for distributed pipeline execution, real-time node-level telemetry streaming, and deterministic data flow transformations. Built with **FastAPI**, **SQLAlchemy 2.0**, **PostgreSQL**, **React 18**, and **React Flow (v12)**.
+**FlowForge** is an asynchronous visual workflow automation platform with real-time WebSocket node telemetry and deterministic DAG execution. Built with **FastAPI**, **SQLAlchemy 2.0**, **Alembic**, **React 18**, and **React Flow (`@xyflow/react` v12)**.
 
 ---
 
 ## Architecture Overview
 
-FlowForge decomposes visual canvas graphs into validated **Directed Acyclic Graphs (DAGs)**. Node dependencies are resolved via topological sort (Kahn's algorithm), and pipeline steps are asynchronously dispatched with granular state tracking and duplex WebSocket telemetry broadcasting.
+FlowForge validates canvas graphs as **Directed Acyclic Graphs (DAGs)** using Kahn's algorithm, stores workflow definitions and execution logs via async SQLAlchemy 2.0, and executes runs in-process as `asyncio` tasks while streaming step updates over WebSockets.
 
 ```
 ┌────────────────────────────────────────────────────────────────────────┐
@@ -25,16 +23,16 @@ FlowForge decomposes visual canvas graphs into validated **Directed Acyclic Grap
                                     ▼
 ┌────────────────────────────────────────────────────────────────────────┐
 │                          FastAPI Gateway                               │
-│        (Bearer JWT Auth, RBAC Enforcement, Pydantic v2 Contracts)      │
+│     (Access JWT Auth, Role-Scoped Queries, Pydantic v2 Contracts)      │
 └──────────────┬──────────────────────────────────────────┬──────────────┘
                │                                          │
                ▼                                          ▼
 ┌───────────────────────────────┐          ┌─────────────────────────────┐
-│       DAG Execution Engine    │          │     PostgreSQL Datastore    │
-│  - Cycle Detection & TopoSort │          │  - Relational Schemas       │
-│  - Branching Condition Engine │          │  - JSONB Graph Definitions  │
-│  - Node Handlers (HTTP/Code)  │          │  - Execution Logs & Audit   │
-│  - Async WebSocket Broadcast  │          │  - Row-Level Access Guards  │
+│       DAG Execution Engine    │          │      Relational Datastore   │
+│  - Kahn TopoSort & Branching  │          │  - Alembic Migrations       │
+│  - In-Process Async Runner    │          │  - JSON/JSONB Graph Storage │
+│  - Node Handlers & SSRF Guard │          │  - Execution & Step Audit   │
+│  - WebSocket Status Broadcast │          │  - User-Scoped Data Filters │
 └───────────────────────────────┘          └─────────────────────────────┘
 ```
 
@@ -42,41 +40,61 @@ FlowForge decomposes visual canvas graphs into validated **Directed Acyclic Grap
 
 ## Key Engineering Highlights
 
-### 1. Robust DAG Compilation & Execution
-- **Cycle Prevention:** Depth-First Search cycle detection guarantees graph acyclicity before execution begins.
-- **Topological Traversal:** Deterministic execution ordering based on parent-child edge dependencies.
-- **Dynamic Branching:** First-class conditional nodes evaluate boolean expressions and activate specific branches (`true`/`false`), cleanly skipping deactivated subgraphs without pipeline stalls.
-- **Isolated Node Sandbox:** Python code execution nodes run in controlled lexical environments with restricted built-ins and hard execution timeouts.
+### 1. DAG Execution Engine & Controls
+- **Cycle Detection & Topological Sort:** Kahn's algorithm validates acyclicity and computes execution order before running nodes.
+- **Conditional Branching:** Condition nodes evaluate expressions (`eq`, `neq`, `gt`, `lt`, `gte`, `lte`, `contains`, `exists`, `not_exists`) and activate `true` or `false` handles, marking deactivated downstream paths as `skipped`.
+- **Safe Cancellation & Timeouts:** The executor checks cancellation before each node and uses a single conditional `UPDATE` in `_finish_execution()` so terminal states (`completed`, `failed`, `cancelled`) are never overwritten. Executions exceeding `EXECUTION_TIMEOUT_SECONDS` (default `300s`) mark running node rows `failed` and terminate cleanly.
+- **Execution & Graph Limits:** Graph payloads are capped at **100 nodes** and **300 edges** (`422`). Active runs are capped via `MAX_ACTIVE_EXECUTIONS_PER_USER` (default `5`) and `MAX_CONCURRENT_EXECUTIONS` (default `20`), returning `429` when exceeded (stale rows older than `2 * EXECUTION_TIMEOUT_SECONDS` are ignored).
+- **Restricted Code Node (Off by Default):** Disabled unless `ENABLE_CODE_NODE=true`. When enabled, scripts run in a worker thread under a pure-Python **restricted AST interpreter** (no `eval`/`exec`, no `import`, no `def`/`class`/`lambda`/`with`, no `_`-prefixed identifiers, no `str % ...`, and no attribute reads outside explicit container/string methods) with hard bounds on steps (`10,000`), nesting depth (`50`), integer size (`4,096` bits / `1,000` string digits), strings (`100,000` chars), collections (`100,000` items), exponents/shifts (`1,000`), and timeouts (`30s` max). **It is not an OS-level sandbox and should not be enabled for untrusted users.**
 
-### 2. High-Fidelity Real-Time Telemetry
-- **Native WebSockets:** Real-time bi-directional pipeline progress streaming (`pending` ➔ `running` ➔ `completed` / `failed`).
-- **Connection Multiplexing:** `ConnectionManager` isolates broadcast rooms per execution ID with automatic disconnection cleanup and dead connection reclamation.
-- **Millisecond Telemetry:** Per-node execution durations, payload ingress/egress, and error stack captures recorded transactionally.
+### 2. HTTP Request SSRF Protection
+- **Public `http`/`https` Only:** Rejects non-HTTP schemes, unresolvable hosts, and non-public IP targets (private, loopback, link-local/cloud metadata, CGNAT, reserved, multicast, unspecified, and NAT64 IPv6 `64:ff9b::/96`).
+- **Manual Redirect Handling:** Follows up to **5 redirects**, checking DNS resolution on every hop, stripping `Authorization` and `Cookie` headers on cross-origin redirects, and converting `POST` to `GET` on `301`/`302`/`303`.
+- **Response & Timeout Caps:** Caps response bodies at **1 MB (`1,000,000` bytes)** while streaming and caps request timeouts at **30 seconds**.
 
-### 3. Production Backend Invariants
-- **Zero Privilege Escalation:** Public registration strictly forces the standard user role; role mutations are quarantined to administrative interfaces.
-- **Terminal State Immutability:** Completed, failed, and cancelled executions cannot be mutated, preserving strict audit trail integrity.
-- **Decoupled Configuration:** Strict environment hygiene through `pydantic-settings` reading from `.env`, with comprehensive test suite isolation using in-memory SQLite with `StaticPool`.
-- **Database Architecture:** SQLAlchemy 2.0 async sessions with `selectinload` relationship strategies to prevent `MissingGreenlet` overhead.
+### 3. Security, Configuration & Migrations
+- **Strict Auth & Role Isolation:** Public `/api/v1/auth/register` always assigns the `user` role. API routes and WebSocket connections require an `access` JWT (`refresh` tokens are rejected). Users only access their own workflows, executions, and dashboard metrics (admins can view all).
+- **Required Configuration:** `JWT_SECRET_KEY` (minimum 32 characters, cannot start with `change-me`) and `DATABASE_URL` have no defaults and must be configured explicitly via environment variables or `.env`.
+- **Alembic Migrations:** Schema creation and upgrades are managed solely via Alembic (`alembic upgrade head`); application startup never runs `create_all`.
 
-### 4. Human-Crafted, Non-Generic Frontend
-- **Design System:** Custom dark theme (#0a0a0f deep background, #7c3aed violet accents, #06b6d4 cyan indicators) with subtle dot-grid canvas textures and glassmorphic cards.
-- **Fluid Micro-Animations:** Framer Motion spring physics, pulsing execution rings on active nodes, and glowing SVG dash offsets on active data edges.
-- **Monaco Code Editor:** Integrated VS Code-grade editor for custom transformation logic.
+### 4. Visual Canvas Frontend
+- **Dark Theme:** Custom carbon/gold palette (`#0b0b0c` background, `#d4af37` gold primary, `#f59e0b` amber accent) with React Flow v12, Framer Motion animations, and an integrated Monaco Editor for the Code node.
 
 ---
 
 ## Supported Node Ecosystem
 
-| Node Type | Category | Capability |
+| Node Type | Category | Capability & Limits |
 |---|---|---|
-| **Trigger** | Ingress | Workflow entry point, ingesting manual or external payloads. |
-| **HTTP Request** | Integration | Dispatches outbound HTTP requests (GET, POST, PUT, DELETE, PATCH) with custom headers, query params, and JSON interpolation. |
-| **Transform** | Data Processing | Maps and restructures payload fields across upstream node outputs. |
-| **Condition** | Logic Branching | Multi-operator comparison (`eq`, `neq`, `gt`, `lt`, `contains`, `exists`) routing execution down discrete edge handles. |
-| **Delay** | Control Flow | Asynchronous non-blocking pauses (`asyncio.sleep`) for throttling or rate-limited targets. |
-| **Code** | Scripting | In-process Python expression evaluation with strict timeout guards. |
-| **Log** | Utility | Dynamic string interpolation logging for observability. |
+| **Trigger** | Ingress | Workflow entry point forwarding initial execution `input_data`. |
+| **HTTP Request** | Integration | Outbound `GET`/`POST`/`PUT`/`DELETE`/`PATCH` with `{$.path}` interpolation, SSRF checks, max `5` redirects, `1 MB` response cap, `30s` timeout cap. |
+| **Transform** | Data Processing | Maps and restructures nested payload fields across upstream node outputs. |
+| **Condition** | Logic Branching | Evaluates `eq`, `neq`, `gt`, `lt`, `gte`, `lte`, `contains`, `exists`, `not_exists` and routes down `true`/`false` handles. |
+| **Delay** | Control Flow | Non-blocking `asyncio.sleep` pause, clamped to `0`–`300` seconds. |
+| **Code** | Scripting | Off by default (`ENABLE_CODE_NODE=false`). Restricted AST-based Python subset with resource/step/time bounds; not an OS sandbox. |
+| **Log** | Utility | Interpolates `{$.path}` templates and records `info`/`warning`/`error` messages. |
+
+---
+
+## Configuration & Environment Variables
+
+See [`.env.example`](.env.example) and [`backend/.env.example`](backend/.env.example).
+
+| Variable | Required | Default | Notes |
+|---|---|---|---|
+| `DATABASE_URL` | Yes | — | Async SQLAlchemy URL (`postgresql+asyncpg://...` or `sqlite+aiosqlite:///...`). |
+| `JWT_SECRET_KEY` | Yes | — | At least 32 characters; cannot start with `change-me`. |
+| `JWT_ALGORITHM` | No | `HS256` | JWT signing algorithm. |
+| `ACCESS_TOKEN_EXPIRE_MINUTES` | No | `30` | Access token lifetime in minutes. |
+| `REFRESH_TOKEN_EXPIRE_DAYS` | No | `7` | Refresh token lifetime in days. |
+| `APP_NAME` | No | `FlowForge` | FastAPI application title. |
+| `ENVIRONMENT` | No | `development` | Environment label returned by `/health`. |
+| `BACKEND_CORS_ORIGINS` | No | `["http://localhost:5173","http://localhost:3000"]` | JSON array or comma-separated allowed origins. |
+| `ENABLE_CODE_NODE` | No | `false` | Enables the restricted AST `code` node when `true`. Keep `false` for untrusted users. |
+| `MAX_CONCURRENT_EXECUTIONS` | No | `20` | Soft global limit on active (`pending`/`running`) executions (`>= 1`). |
+| `MAX_ACTIVE_EXECUTIONS_PER_USER` | No | `5` | Soft per-user limit on active executions (`>= 1`). |
+| `EXECUTION_TIMEOUT_SECONDS` | No | `300` | Maximum duration for a single workflow execution (`>= 1`). |
+| `VITE_API_URL` | No | `http://localhost:8000` | Frontend API base URL for Vite builds. |
 
 ---
 
@@ -84,55 +102,57 @@ FlowForge decomposes visual canvas graphs into validated **Directed Acyclic Grap
 
 ```
 flowforge/
-├── .github/
-│   └── workflows/
-│       └── ci.yml               # Automated GitHub Actions CI/CD matrix
+├── .github/workflows/ci.yml     # CI: backend-lint, backend-test, frontend-build, docker-build
 ├── backend/
+│   ├── alembic/                 # Alembic migrations (0001_initial_schema.py)
 │   ├── app/
-│   │   ├── api/                 # API routing & v1 dependency injection
-│   │   ├── core/                # Settings, Security, JWT tokens
-│   │   ├── db/                  # Async session factories & DeclarativeBase
-│   │   ├── models/              # SQLAlchemy 2.0 mapped models (User, Workflow, Execution)
-│   │   ├── schemas/             # Pydantic v2 validation contracts
-│   │   ├── services/
-│   │   │   └── engine/          # DAG compiler, Topological sorter, Node handlers
-│   │   └── main.py              # Application factory & Lifespan handler
-│   ├── tests/                   # Pytest async suite (100% passing, 30 tests)
-│   ├── alembic/                 # Async database migrations
-│   ├── Dockerfile               # Multi-stage Python build
-│   ├── pyproject.toml           # Tooling & Lint configuration
-│   └── requirements.txt         # Production backend dependencies
+│   │   ├── api/                 # v1 routers & dependencies (auth, workflows, executions, dashboard, ws)
+│   │   ├── core/                # pydantic-settings config & JWT/bcrypt security
+│   │   ├── db/                  # Async engine, session factory, DeclarativeBase
+│   │   ├── models/              # SQLAlchemy 2.0 models (User, Workflow, Execution, NodeExecution)
+│   │   ├── schemas/             # Pydantic v2 request/response contracts & graph size limits
+│   │   ├── services/engine/     # DAG graph, executor, runner, and node handlers
+│   │   └── main.py              # FastAPI app factory & lifespan
+│   ├── tests/                   # Pytest suite (165 tests, in-memory SQLite + offline fake DNS/HTTP)
+│   ├── .env.example             # Backend environment template
+│   ├── alembic.ini              # Alembic configuration
+│   ├── Dockerfile               # Multi-stage Python 3.11 build (runs alembic upgrade head)
+│   ├── main.py                  # Vercel ASGI entry point (imports app from app.main)
+│   ├── pytest.ini               # Pytest configuration
+│   ├── requirements.txt         # Pinned (==) production backend dependencies
+│   ├── requirements-test.txt    # Pinned (==) test/lint dependencies
+│   └── ruff.toml                # Ruff lint & format rules
 ├── frontend/
 │   ├── src/
-│   │   ├── api/                 # Axios clients with JWT interceptors
+│   │   ├── api/                 # Axios API clients with JWT refresh interceptor
 │   │   ├── components/
-│   │   │   ├── canvas/          # React Flow canvas, node palette, config drawer
-│   │   │   ├── nodes/           # 8 custom visual nodes
-│   │   │   ├── layout/          # Sidebar, top navigation, shell
-│   │   │   └── ui/              # Buttons, inputs, modals, stats cards
-│   │   ├── pages/               # Dashboard, Editor, Executions, Settings
-│   │   ├── stores/              # Zustand state slices
-│   │   └── styles/              # Tailwind custom CSS & dot-grid canvas
-│   ├── Dockerfile               # Multi-stage Node.js builder + Nginx Alpine
-│   └── nginx.conf               # SPA routing & backend reverse-proxy
-├── docker-compose.yml           # Unified local orchestration
-├── ARCHITECTURE.md              # Complete technical architecture specification
+│   │   │   ├── canvas/          # React Flow canvas, node palette, config panel, execution overlay
+│   │   │   ├── nodes/           # 7 custom workflow node components + BaseNode
+│   │   │   ├── layout/          # AppLayout, Sidebar, TopBar
+│   │   │   └── ui/              # Reusable UI components
+│   │   ├── hooks/               # Auth & execution WebSocket hooks
+│   │   ├── pages/               # Login, Register, Dashboard, Workflows, Editor, Executions, Settings
+│   │   ├── stores/              # Zustand state stores
+│   │   └── styles/              # Tailwind CSS & custom canvas styles
+│   ├── Dockerfile               # Node 20 build + Nginx Alpine
+│   ├── nginx.conf               # SPA routing & /api/ reverse proxy
+│   └── package.json
+├── .env.example                 # Root environment template (Docker Compose + Vite)
+├── ARCHITECTURE.md              # Architecture & API contract
+├── docker-compose.yml           # Local Postgres 16 + backend + frontend stack
 └── README.md
 ```
 
 ---
 
-## Quick Start (Docker Compose)
+## Database Migrations
 
-Run the full platform (PostgreSQL + FastAPI Backend + Vite Nginx Frontend) with a single command:
-
-```bash
-docker compose up --build
-```
-
-- **Frontend Application:** [http://localhost:3000](http://localhost:3000)
-- **API Documentation (Swagger UI):** [http://localhost:8000/docs](http://localhost:8000/docs)
-- **API Health Check:** [http://localhost:8000/health](http://localhost:8000/health)
+- **New database:** Run `alembic upgrade head` from `backend/` (the backend `Dockerfile` runs `alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port 8000`).
+- **Pre-existing database created before Alembic:** If your database already has the four application tables (`users`, `workflows`, `executions`, `node_executions`) but no `alembic_version` table, stamp it once before running future migrations:
+  ```bash
+  alembic stamp head
+  ```
+  Running `alembic upgrade head` against an unstamped pre-existing database will fail with an "already exists" error.
 
 ---
 
@@ -146,17 +166,18 @@ python -m venv .venv
 source .venv/bin/activate  # On Windows: .venv\Scripts\activate
 pip install -r requirements.txt -r requirements-test.txt
 
-# Run migrations
+cp .env.example .env       # Set real DATABASE_URL and >=32-char JWT_SECRET_KEY
+
 alembic upgrade head
-
-# Run automated tests
-pytest -v
-
-# Run linter
-ruff check .
-
-# Start development server
 uvicorn app.main:app --reload --port 8000
+```
+
+Run backend checks (from `backend/`):
+
+```bash
+python -m ruff check .
+python -m ruff format --check .
+python -m pytest -q
 ```
 
 ### 2. Frontend
@@ -164,19 +185,48 @@ uvicorn app.main:app --reload --port 8000
 ```bash
 cd frontend
 npm install
-
-# Start Vite development server
 npm run dev
 ```
 
+Build and type-check frontend:
+
+```bash
+npm run build
+```
+
+*(Note: No frontend linter such as ESLint is configured; `npm run build` runs `tsc -b && vite build`.)*
+
+### 3. Docker Compose (Optional)
+
+Requires a `.env` file next to `docker-compose.yml` defining `JWT_SECRET_KEY` (at least 32 characters, not starting with `change-me`):
+
+```bash
+docker compose up --build
+```
+
+- **Frontend:** `http://localhost:3000`
+- **Swagger UI:** `http://localhost:8000/docs`
+- **Health Check:** `http://localhost:8000/health`
+
 ---
 
-## Testing & Quality Assurance
+## Verification Status & Known Limits
 
-FlowForge enforces automated end-to-end verification across every layer:
-- **Pytest Suite:** 30 comprehensive async tests covering authentication integrity, privilege escalation defense, DAG graph cycle detection, condition branching, and execution state immutability.
-- **Ruff Linter:** Fully validated against modern Python 3.11 standards with zero lint warnings.
-- **TypeScript:** Strict type checking with `tsc -b` and production bundle minification via Vite.
+### Verification Coverage
+- **Backend tests (`python -m pytest -q`):** **165 tests** pass using an isolated in-memory SQLite database (`StaticPool`) and offline fake DNS/HTTP fixtures in `backend/tests/conftest.py`. Migrations are also tested for upgrade/downgrade and SQLAlchemy model parity.
+- **Backend lint & format:** Verified with `ruff check .` and `ruff format --check .` (configured in `backend/ruff.toml`, CI runs on Python 3.11).
+- **Frontend build:** Verified with `npm run build` (`tsc -b && vite build`). **No frontend linter (ESLint) is configured.**
+- **Not verified in CI/local:** Full `docker compose up --build` runtime stack has not been executed inside Docker locally (the Alembic + Uvicorn startup sequence was tested outside Docker against PostgreSQL 16 and SQLite).
+
+### Known Limits
+1. **In-Process Execution Queue:** Workflow executions run as `asyncio` tasks inside the web process (`backend/app/services/engine/runner.py`) with no durable external queue or worker pool. Active runs are lost if the server restarts.
+2. **Soft Concurrency Limits:** `MAX_ACTIVE_EXECUTIONS_PER_USER` and `MAX_CONCURRENT_EXECUTIONS` are checked via database `COUNT` queries prior to inserting an execution row, so two concurrent triggers can both pass the check.
+3. **Code Node Is Not an OS Sandbox:** Even with `ENABLE_CODE_NODE=true` and the restricted AST interpreter, code executes in a thread inside the backend process without OS/container isolation. Keep `ENABLE_CODE_NODE=false` (the default) unless workflows are authored only by trusted operators.
+4. **HTTP Request / SSRF Caveats:**
+   - **DNS Rebinding Window:** `check_url_is_public` resolves DNS before `httpx` connects; a malicious authoritative DNS server could return a public IP during validation and an internal IP on connect.
+   - **Proxy Environment Variables:** `httpx.AsyncClient` reads standard proxy environment variables (`HTTP_PROXY`/`HTTPS_PROXY`) if present in the host environment.
+   - **Request Body Limit:** Response bodies are capped at `1 MB`, while outbound request body sizes are not explicitly capped.
+5. **Transitive Dependencies:** Direct packages in `backend/requirements.txt` and `backend/requirements-test.txt` are pinned with `==`, whereas transitive sub-dependencies are not locked in a separate lockfile.
 
 ---
 
