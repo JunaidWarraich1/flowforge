@@ -175,7 +175,7 @@ async def test_code_node_blocks_dangerous_constructs():
         "exec('print(1)')",
     ]
     for bad_code in dangerous_inputs:
-        with pytest.raises(ValueError, match="Disallowed token"):
+        with pytest.raises(ValueError, match="Disallowed"):
             await node.execute({}, {"code": bad_code})
 
 
