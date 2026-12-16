@@ -28,10 +28,31 @@ class GraphData(BaseModel):
     edges: list[dict[str, Any]] = Field(default_factory=list)
 
 
+MAX_GRAPH_NODES = 100
+MAX_GRAPH_EDGES = 300
+
+
+def check_graph_size(graph: dict[str, Any] | None) -> dict[str, Any] | None:
+    if graph is None:
+        return graph
+    nodes = graph.get("nodes")
+    edges = graph.get("edges")
+    if isinstance(nodes, list) and len(nodes) > MAX_GRAPH_NODES:
+        raise ValueError(f"A workflow can have at most {MAX_GRAPH_NODES} nodes")
+    if isinstance(edges, list) and len(edges) > MAX_GRAPH_EDGES:
+        raise ValueError(f"A workflow can have at most {MAX_GRAPH_EDGES} edges")
+    return graph
+
+
 class WorkflowCreate(BaseModel):
     name: str = Field(..., min_length=1, max_length=200)
     description: str | None = None
     graph: dict[str, Any] | None = None
+
+    @field_validator("graph")
+    @classmethod
+    def validate_graph_size(cls, v: dict[str, Any] | None) -> dict[str, Any] | None:
+        return check_graph_size(v)
 
     @field_validator("name")
     @classmethod
@@ -47,6 +68,11 @@ class WorkflowUpdate(BaseModel):
     description: str | None = None
     status: WorkflowStatus | None = None
     graph: dict[str, Any] | None = None
+
+    @field_validator("graph")
+    @classmethod
+    def validate_graph_size(cls, v: dict[str, Any] | None) -> dict[str, Any] | None:
+        return check_graph_size(v)
 
     @field_validator("name")
     @classmethod

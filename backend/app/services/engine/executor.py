@@ -1,3 +1,4 @@
+import asyncio
 import logging
 import time
 import uuid
@@ -72,6 +73,18 @@ class WorkflowExecutor:
         self.execution_id = execution_id
         self.session_factory = session_factory or db_session_module.async_session_factory
         self.str_execution_id = str(execution_id)
+
+    async def run_with_timeout(self, timeout_seconds: float) -> None:
+        """Run the execution, but fail it if it takes too long or crashes unexpectedly."""
+        try:
+            await asyncio.wait_for(self.run(), timeout=timeout_seconds)
+        except TimeoutError:
+            message = f"Execution timed out after {timeout_seconds:g} seconds"
+            await self._fail_running_nodes(message)
+            await self._fail_execution(message)
+        except Exception as e:
+            logger.exception(f"Execution {self.execution_id} crashed: {e}")
+            await self._fail_execution(f"Internal error: {type(e).__name__}")
 
     async def run(self) -> None:
         """Main execution loop for a workflow execution."""
@@ -384,6 +397,23 @@ class WorkflowExecutor:
             )
             await session.commit()
             return result.rowcount > 0
+
+    async def _fail_running_nodes(self, error_msg: str) -> None:
+        """Mark node rows that were still running when the execution was stopped."""
+        async with self.session_factory() as session:
+            await session.execute(
+                update(NodeExecution)
+                .where(
+                    NodeExecution.execution_id == self.execution_id,
+                    NodeExecution.status == NodeExecutionStatus.RUNNING,
+                )
+                .values(
+                    status=NodeExecutionStatus.FAILED,
+                    error=error_msg,
+                    finished_at=datetime.now(UTC),
+                )
+            )
+            await session.commit()
 
     async def _fail_execution(self, error_msg: str) -> None:
         now_utc = datetime.now(UTC)

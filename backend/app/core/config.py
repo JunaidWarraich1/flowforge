@@ -1,6 +1,6 @@
 import json
 
-from pydantic import field_validator
+from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -8,6 +8,9 @@ class Settings(BaseSettings):
     APP_NAME: str = "FlowForge"
     ENVIRONMENT: str = "development"
     ENABLE_CODE_NODE: bool = False
+    MAX_CONCURRENT_EXECUTIONS: int = Field(default=20, ge=1)
+    MAX_ACTIVE_EXECUTIONS_PER_USER: int = Field(default=5, ge=1)
+    EXECUTION_TIMEOUT_SECONDS: int = Field(default=300, ge=1)
     DATABASE_URL: str
 
     JWT_SECRET_KEY: str

@@ -1,4 +1,3 @@
-import asyncio
 import math
 import uuid
 
@@ -7,6 +6,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_user, get_db
+from app.core.config import settings
 from app.models.execution import Execution, ExecutionStatus
 from app.models.user import User, UserRole
 from app.models.workflow import Workflow, WorkflowStatus
@@ -18,7 +18,7 @@ from app.schemas.workflow import (
     WorkflowSummary,
     WorkflowUpdate,
 )
-from app.services.engine.executor import WorkflowExecutor
+from app.services.engine.runner import count_active_executions, launch_execution
 
 router = APIRouter(prefix="/workflows", tags=["workflows"])
 
@@ -238,6 +238,20 @@ async def execute_workflow(
             detail="Workflow not found",
         )
 
+    if (
+        await count_active_executions(db, user_id=workflow.user_id)
+        >= settings.MAX_ACTIVE_EXECUTIONS_PER_USER
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Too many active executions for this account, wait for one to finish",
+        )
+    if await count_active_executions(db) >= settings.MAX_CONCURRENT_EXECUTIONS:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Server is busy, try again shortly",
+        )
+
     input_payload = exec_in.input_data if exec_in else {}
 
     execution = Execution(
@@ -251,8 +265,7 @@ async def execute_workflow(
     await db.refresh(execution)
 
     # Launch execution asynchronously in background
-    executor = WorkflowExecutor(execution_id=execution.id)
-    asyncio.create_task(executor.run())
+    launch_execution(execution.id)
 
     # Return initial execution state
     return execution
