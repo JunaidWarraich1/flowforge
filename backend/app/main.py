@@ -27,13 +27,11 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
-# CORS Middleware
-origins = settings.BACKEND_CORS_ORIGINS
-
+# CORS Middleware: only the origins listed in BACKEND_CORS_ORIGINS are allowed.
+# An empty list means no browser origin is allowed (never "*" together with credentials).
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=origins if origins else ["*"],
-    allow_origin_regex=r"^https?://.*",
+    allow_origins=settings.BACKEND_CORS_ORIGINS,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -60,8 +58,9 @@ async def health_check() -> dict:
 
         async with engine.connect() as conn:
             await conn.execute(text("SELECT 1"))
-    except Exception as exc:
-        db_status = f"unreachable: {str(exc)}"
+    except Exception:
+        # Do not return the exception text: it can contain the database host or user name.
+        db_status = "unreachable"
 
     return {
         "status": "ok" if db_status == "ok" else "degraded",
