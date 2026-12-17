@@ -18,7 +18,7 @@ from app.schemas.workflow import (
     WorkflowSummary,
     WorkflowUpdate,
 )
-from app.services.engine.runner import count_active_executions, launch_execution
+from app.services.engine.runner import count_active_executions, execution_slot, launch_execution
 
 router = APIRouter(prefix="/workflows", tags=["workflows"])
 
@@ -238,31 +238,32 @@ async def execute_workflow(
             detail="Workflow not found",
         )
 
-    if (
-        await count_active_executions(db, user_id=workflow.user_id)
-        >= settings.MAX_ACTIVE_EXECUTIONS_PER_USER
-    ):
-        raise HTTPException(
-            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            detail="Too many active executions for this account, wait for one to finish",
-        )
-    if await count_active_executions(db) >= settings.MAX_CONCURRENT_EXECUTIONS:
-        raise HTTPException(
-            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            detail="Server is busy, try again shortly",
-        )
+    async with execution_slot(db):
+        if (
+            await count_active_executions(db, user_id=workflow.user_id)
+            >= settings.MAX_ACTIVE_EXECUTIONS_PER_USER
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail="Too many active executions for this account, wait for one to finish",
+            )
+        if await count_active_executions(db) >= settings.MAX_CONCURRENT_EXECUTIONS:
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail="Server is busy, try again shortly",
+            )
 
-    input_payload = exec_in.input_data if exec_in else {}
+        input_payload = exec_in.input_data if exec_in else {}
 
-    execution = Execution(
-        workflow_id=workflow.id,
-        status=ExecutionStatus.PENDING,
-        triggered_by="manual",
-        input_data=input_payload,
-    )
-    db.add(execution)
-    await db.commit()
-    await db.refresh(execution)
+        execution = Execution(
+            workflow_id=workflow.id,
+            status=ExecutionStatus.PENDING,
+            triggered_by="manual",
+            input_data=input_payload,
+        )
+        db.add(execution)
+        await db.commit()
+        await db.refresh(execution)
 
     # Launch execution asynchronously in background
     launch_execution(execution.id)

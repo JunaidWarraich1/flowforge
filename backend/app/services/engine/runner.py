@@ -1,8 +1,10 @@
 import asyncio
 import uuid
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
@@ -38,6 +40,22 @@ async def stop_execution(execution_id: uuid.UUID, wait_seconds: float = 10) -> b
     task.cancel()
     done, _ = await asyncio.wait({task}, timeout=wait_seconds)
     return task in done
+
+
+_slot_lock = asyncio.Lock()
+
+
+@asynccontextmanager
+async def execution_slot(db: AsyncSession) -> AsyncIterator[None]:
+    """Make the limit check and the insert one step. Commit inside this block.
+
+    PostgreSQL holds the lock until that commit, across all server processes.
+    Other databases are only protected within one process.
+    """
+    async with _slot_lock:
+        if db.get_bind().dialect.name == "postgresql":
+            await db.execute(text("SELECT pg_advisory_xact_lock(727001)"))
+        yield
 
 
 async def count_active_executions(db: AsyncSession, user_id: uuid.UUID | None = None) -> int:
