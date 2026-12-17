@@ -14,14 +14,30 @@ from app.services.engine.executor import WorkflowExecutor
 # garbage collected while it is still running. Keep every running task in this set.
 background_tasks: set[asyncio.Task[None]] = set()
 
+# Tasks by execution id, so a cancel request can stop the right one.
+# This only covers runs started by this process.
+running_tasks: dict[uuid.UUID, asyncio.Task[None]] = {}
+
 
 def launch_execution(execution_id: uuid.UUID) -> asyncio.Task[None]:
     """Start an execution in the background with the configured timeout."""
     executor = WorkflowExecutor(execution_id=execution_id)
     task = asyncio.create_task(executor.run_with_timeout(settings.EXECUTION_TIMEOUT_SECONDS))
     background_tasks.add(task)
+    running_tasks[execution_id] = task
     task.add_done_callback(background_tasks.discard)
+    task.add_done_callback(lambda _: running_tasks.pop(execution_id, None))
     return task
+
+
+async def stop_execution(execution_id: uuid.UUID, wait_seconds: float = 10) -> bool:
+    """Cancel a running execution. Return False if it has not stopped in time."""
+    task = running_tasks.get(execution_id)
+    if task is None:
+        return True
+    task.cancel()
+    done, _ = await asyncio.wait({task}, timeout=wait_seconds)
+    return task in done
 
 
 async def count_active_executions(db: AsyncSession, user_id: uuid.UUID | None = None) -> int:
