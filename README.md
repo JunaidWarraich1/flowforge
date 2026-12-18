@@ -43,8 +43,9 @@ FlowForge validates canvas graphs as **Directed Acyclic Graphs (DAGs)** using Ka
 ### 1. DAG Execution Engine & Controls
 - **Cycle Detection & Topological Sort:** Kahn's algorithm validates acyclicity and computes execution order before running nodes.
 - **Conditional Branching:** Condition nodes evaluate expressions (`eq`, `neq`, `gt`, `lt`, `gte`, `lte`, `contains`, `exists`, `not_exists`) and activate `true` or `false` handles, marking deactivated downstream paths as `skipped`.
-- **Safe Cancellation & Timeouts:** The executor checks cancellation before each node and uses a single conditional `UPDATE` in `_finish_execution()` so terminal states (`completed`, `failed`, `cancelled`) are never overwritten. Executions exceeding `EXECUTION_TIMEOUT_SECONDS` (default `300s`) mark running node rows `failed` and terminate cleanly.
+- **Safe Cancellation & Timeouts:** The cancel endpoint stops the running task first (even in the middle of an HTTP request or a delay) and only then marks the run `cancelled`; if the task has not stopped after 10 seconds it returns `409` and leaves the status unchanged. The executor also checks cancellation before each node and uses a single conditional `UPDATE` in `_finish_execution()` so terminal states (`completed`, `failed`, `cancelled`) are never overwritten. Executions exceeding `EXECUTION_TIMEOUT_SECONDS` (default `300s`) mark running node rows `failed` and terminate cleanly.
 - **Execution & Graph Limits:** Graph payloads are capped at **100 nodes** and **300 edges** (`422`). Active runs are capped via `MAX_ACTIVE_EXECUTIONS_PER_USER` (default `5`) and `MAX_CONCURRENT_EXECUTIONS` (default `20`), returning `429` when exceeded (stale rows older than `2 * EXECUTION_TIMEOUT_SECONDS` are ignored).
+- **Run Snapshots:** Each execution stores a copy of the workflow graph taken when it is triggered (`executions.graph_snapshot`), so editing a workflow afterwards does not change a pending or running run. Runs created before migration `0002` have no snapshot and use the current graph.
 - **Restricted Code Node (Off by Default):** Disabled unless `ENABLE_CODE_NODE=true`. When enabled, scripts run in a worker thread under a pure-Python **restricted AST interpreter** (no `eval`/`exec`, no `import`, no `def`/`class`/`lambda`/`with`, no `_`-prefixed identifiers, no `str % ...`, and no attribute reads outside explicit container/string methods) with hard bounds on steps (`10,000`), nesting depth (`50`), integer size (`4,096` bits / `1,000` string digits), strings (`100,000` chars), collections (`100,000` items), exponents/shifts (`1,000`), and timeouts (`30s` max). The size of the final result is also capped (`1,000,000` values, counted through shared references, so `a = [a, a]` loops cannot build a huge result from a tiny object). **It is not an OS-level sandbox and should not be enabled for untrusted users.**
 
 ### 2. HTTP Request SSRF Protection
@@ -92,8 +93,8 @@ See [`.env.example`](.env.example) and [`backend/.env.example`](backend/.env.exa
 | `ENVIRONMENT` | No | `development` | Environment label returned by `/health`. |
 | `BACKEND_CORS_ORIGINS` | No | `["http://localhost:5173","http://localhost:3000"]` | JSON array or comma-separated allowed origins. **Only these origins are allowed.** In production set it to your frontend URL (for example `["https://your-frontend.vercel.app"]`), or the browser will block API calls. |
 | `ENABLE_CODE_NODE` | No | `false` | Enables the restricted AST `code` node when `true`. Keep `false` for untrusted users. |
-| `MAX_CONCURRENT_EXECUTIONS` | No | `20` | Soft global limit on active (`pending`/`running`) executions (`>= 1`). |
-| `MAX_ACTIVE_EXECUTIONS_PER_USER` | No | `5` | Soft per-user limit on active executions (`>= 1`). |
+| `MAX_CONCURRENT_EXECUTIONS` | No | `20` | Global limit on active (`pending`/`running`) executions (`>= 1`). |
+| `MAX_ACTIVE_EXECUTIONS_PER_USER` | No | `5` | Per-user limit on active executions (`>= 1`). |
 | `EXECUTION_TIMEOUT_SECONDS` | No | `300` | Maximum duration for a single workflow execution (`>= 1`). |
 | `VITE_API_URL` | No | `http://localhost:8000` | Frontend API base URL for Vite builds. |
 
@@ -105,7 +106,7 @@ See [`.env.example`](.env.example) and [`backend/.env.example`](backend/.env.exa
 flowforge/
 ├── .github/workflows/ci.yml     # CI: backend-lint, backend-test, frontend-build, docker-build
 ├── backend/
-│   ├── alembic/                 # Alembic migrations (0001_initial_schema.py)
+│   ├── alembic/                 # Alembic migrations (0001_initial_schema.py, 0002_add_execution_graph_snapshot.py)
 │   ├── app/
 │   │   ├── api/                 # v1 routers & dependencies (auth, workflows, executions, dashboard, ws)
 │   │   ├── core/                # pydantic-settings config & JWT/bcrypt security
@@ -114,7 +115,7 @@ flowforge/
 │   │   ├── schemas/             # Pydantic v2 request/response contracts & graph size limits
 │   │   ├── services/engine/     # DAG graph, executor, runner, and node handlers
 │   │   └── main.py              # FastAPI app factory & lifespan
-│   ├── tests/                   # Pytest suite (183 tests, in-memory SQLite + offline fake DNS/HTTP)
+│   ├── tests/                   # Pytest suite (187 tests, in-memory SQLite + offline fake DNS/HTTP)
 │   ├── .env.example             # Backend environment template
 │   ├── alembic.ini              # Alembic configuration
 │   ├── Dockerfile               # Multi-stage Python 3.11 build (runs alembic upgrade head)
@@ -151,9 +152,10 @@ flowforge/
 - **New database:** Run `alembic upgrade head` from `backend/` (the backend `Dockerfile` runs `alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port 8000`).
 - **Pre-existing database created before Alembic:** If your database already has the four application tables (`users`, `workflows`, `executions`, `node_executions`) but no `alembic_version` table, stamp it once before running future migrations:
   ```bash
-  alembic stamp head
+  alembic stamp 0001
+  alembic upgrade head
   ```
-  Running `alembic upgrade head` against an unstamped pre-existing database will fail with an "already exists" error.
+  Stamp `0001`, not `head`: that database has the original tables only, and `stamp head` would mark the later migrations as applied without running them. Running `alembic upgrade head` against an unstamped pre-existing database will fail with an "already exists" error.
 
 ---
 
@@ -214,20 +216,20 @@ docker compose up --build
 ## Verification Status & Known Limits
 
 ### Verification Coverage
-- **Backend tests (`python -m pytest -q`):** **183 tests** pass using an isolated in-memory SQLite database (`StaticPool`) and offline fake DNS/HTTP fixtures in `backend/tests/conftest.py`. Migrations are also tested for upgrade/downgrade and SQLAlchemy model parity.
+- **Backend tests (`python -m pytest -q`):** **187 tests** pass using an isolated in-memory SQLite database (`StaticPool`) and offline fake DNS/HTTP fixtures in `backend/tests/conftest.py`. Migrations are also tested for upgrade/downgrade and SQLAlchemy model parity.
 - **Backend lint & format:** Verified with `ruff check .` and `ruff format --check .` (configured in `backend/ruff.toml`, CI runs on Python 3.11).
 - **Frontend build:** Verified with `npm run build` (`tsc -b && vite build`). **No frontend linter (ESLint) is configured.**
 - **Not verified in CI/local:** Full `docker compose up --build` runtime stack has not been executed inside Docker locally (the Alembic + Uvicorn startup sequence was tested outside Docker against PostgreSQL 16 and SQLite).
 
 ### Known Limits
-1. **In-Process Execution Queue:** Workflow executions run as `asyncio` tasks inside the web process (`backend/app/services/engine/runner.py`) with no durable external queue or worker pool. Active runs are lost if the server restarts.
-2. **Soft Concurrency Limits:** `MAX_ACTIVE_EXECUTIONS_PER_USER` and `MAX_CONCURRENT_EXECUTIONS` are checked via database `COUNT` queries prior to inserting an execution row, so two concurrent triggers can both pass the check.
+1. **In-Process Execution Queue:** Workflow executions run as `asyncio` tasks inside the web process (`backend/app/services/engine/runner.py`) with no durable external queue or worker pool. Active runs are lost if the server restarts, and there is no startup recovery: an interrupted run stays `pending`/`running` in the database, and stops counting toward the limits after `2 * EXECUTION_TIMEOUT_SECONDS`.
+2. **Concurrency Limit Locking:** The limit check and the insert of the execution row run under one lock (`execution_slot` in `runner.py`): an in-process lock, plus a PostgreSQL advisory lock that also covers several server processes. On SQLite the lock only covers one process. `tests/test_simultaneous_triggers.py` checks this with SQLite; the PostgreSQL advisory-lock path is not covered by the automated tests.
 3. **Code Node Is Not an OS Sandbox:** Even with `ENABLE_CODE_NODE=true` and the restricted AST interpreter, code executes in a thread inside the backend process without OS/container isolation. Keep `ENABLE_CODE_NODE=false` (the default) unless workflows are authored only by trusted operators.
 4. **HTTP Request / SSRF Caveats:**
    - **DNS Rebinding Window:** `check_url_is_public` resolves DNS before `httpx` connects; a malicious authoritative DNS server could return a public IP during validation and an internal IP on connect.
    - **Proxy Environment Variables:** `httpx.AsyncClient` reads standard proxy environment variables (`HTTP_PROXY`/`HTTPS_PROXY`) if present in the host environment.
-   - **Request Body Limit:** Response bodies are capped at `1 MB`, while outbound request body sizes are not explicitly capped.
-5. **Cancel vs. Finish Race:** The cancel endpoint reads the status and then writes `cancelled`, while the executor finishes with a conditional `UPDATE`. A run that finishes in the same instant a cancel request is handled can end up marked `cancelled`. The executor itself never overwrites a finished status.
+   - **Request Body Limit:** Response bodies are capped at `1 MB`, while outbound request body sizes are not explicitly capped. Incoming API request bodies (workflow graphs and node config values) have no byte limit beyond the node and edge counts.
+5. **Cancellation Only Reaches This Process:** `stop_execution` can only stop tasks started by the same process (`running_tasks` in `runner.py`). With several server processes or serverless instances, a cancel handled by another process marks the run `cancelled` but cannot stop the task. A Code node runs in a worker thread that cannot be interrupted; it stops at its own step or time limit (`30s` at most). If a run finishes just before the cancel is applied, the cancel returns `400` and the finished status is kept.
 6. **Public Demo Account:** The login page has a 1-click demo button that signs in as `demo@flowforge.dev` with a password that is visible in the frontend source on purpose. Treat that account as public and never store anything private in it.
 7. **Dependency Advisories (checked with `pip-audit` and `npm audit`):** `python-jose` 3.5.0 (algorithm confusion with asymmetric keys) and `ecdsa` (Minerva timing attack on ECDSA signing) have no fixed release; FlowForge signs tokens with HS256 and a shared secret only, so neither code path is used. `react-router-dom` 6.x has open-redirect advisories fixed only in 7.x; FlowForge only navigates to fixed paths and server-generated IDs, never to user-supplied URLs, and the 7.x upgrade has not been tested in a browser. `dompurify` (pulled in by `monaco-editor`) is only used by the code editor widget.
 8. **Transitive Dependencies:** Direct packages in `backend/requirements.txt` and `backend/requirements-test.txt` are pinned with `==`, whereas transitive sub-dependencies are not locked in a separate lockfile.
