@@ -76,6 +76,7 @@ def decode_token(token: str) -> dict[str, Any]:
             token,
             settings.JWT_SECRET_KEY,
             algorithms=[settings.JWT_ALGORITHM],
+            options={"require_exp": True},
         )
         return payload
     except JWTError as exc:
