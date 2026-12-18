@@ -1,3 +1,4 @@
+import copy
 import math
 import uuid
 
@@ -260,6 +261,7 @@ async def execute_workflow(
             status=ExecutionStatus.PENDING,
             triggered_by="manual",
             input_data=input_payload,
+            graph_snapshot=copy.deepcopy(workflow.graph),
         )
         db.add(execution)
         await db.commit()

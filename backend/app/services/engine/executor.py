@@ -142,7 +142,11 @@ class WorkflowExecutor:
             )
 
         # Parse graph
-        graph = WorkflowGraph(workflow.graph)
+        # Run the graph saved when the run was triggered. Rows created before the
+        # snapshot column existed have none, so they fall back to the current graph.
+        graph = WorkflowGraph(
+            execution.graph_snapshot if execution.graph_snapshot is not None else workflow.graph
+        )
         try:
             if graph.detect_cycles():
                 raise ValueError("Workflow graph contains cycles and cannot be executed")
