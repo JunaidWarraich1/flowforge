@@ -54,6 +54,12 @@ class Execution(Base, UUIDPrimaryKeyMixin, TimestampMixin):
         JSON().with_variant(JSONB, "postgresql"),
         nullable=True,
     )
+    # A copy of the workflow graph taken when the run was triggered, so editing the
+    # workflow later cannot change what this run executes. Empty for old rows.
+    graph_snapshot: Mapped[dict[str, Any] | None] = mapped_column(
+        JSON().with_variant(JSONB, "postgresql"),
+        nullable=True,
+    )
     started_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True),
         nullable=True,
