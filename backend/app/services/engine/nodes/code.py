@@ -23,6 +23,7 @@ MAX_SHIFT = 1_000
 MAX_FORMAT_WIDTH = 1_000
 MAX_FORMAT_SPEC_LENGTH = 32
 MAX_TIMEOUT_SECONDS = 30.0
+MAX_OUTPUT_SIZE = 1_000_000
 
 
 def _check_result_size(value: Any) -> Any:
@@ -36,6 +37,29 @@ def _check_result_size(value: Any) -> Any:
         if len(value) > MAX_COLLECTION_SIZE:
             raise ValueError(f"Collection exceeds maximum size of {MAX_COLLECTION_SIZE}")
     return value
+
+
+def _check_output_size(value: Any) -> None:
+    """Reject a result that is too big once it is written out as JSON.
+
+    The per-collection limits do not see shared references: `a = [a, a]` repeated 40
+    times is tiny in memory but has 2**40 items when saved. This walk counts every
+    item again each time it is reached (no memo), so aliasing and cycles hit the limit.
+    """
+    budget = MAX_OUTPUT_SIZE
+    stack = [value]
+    while stack:
+        item = stack.pop()
+        budget -= 1
+        if isinstance(item, str):
+            budget -= len(item)
+        elif isinstance(item, dict):
+            stack.extend(item.keys())
+            stack.extend(item.values())
+        elif isinstance(item, (list, tuple, set, frozenset)):
+            stack.extend(item)
+        if budget < 0:
+            raise ValueError(f"Result is too large (limit is {MAX_OUTPUT_SIZE} values)")
 
 
 def _safe_int(value: Any = 0, *args: Any) -> int:
@@ -962,13 +986,17 @@ def _run_restricted_code(
 
     if is_expression:
         assert isinstance(tree, ast.Expression)
-        return {"result": interpreter.eval_node(tree)}
+        output = {"result": interpreter.eval_node(tree)}
+    else:
+        assert isinstance(tree, ast.Module)
+        interpreter._exec_block(tree.body)
+        if "result" in local_vars and local_vars["result"] is not None:
+            output = {"result": local_vars["result"]}
+        else:
+            output = {k: v for k, v in local_vars.items() if k != "input_data"}
 
-    assert isinstance(tree, ast.Module)
-    interpreter._exec_block(tree.body)
-    if "result" in local_vars and local_vars["result"] is not None:
-        return {"result": local_vars["result"]}
-    return {k: v for k, v in local_vars.items() if k != "input_data"}
+    _check_output_size(output)
+    return output
 
 
 class CodeNode(BaseNode):
