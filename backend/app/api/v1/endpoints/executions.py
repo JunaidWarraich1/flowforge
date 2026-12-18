@@ -17,6 +17,8 @@ from app.schemas.execution import (
     ExecutionSummary,
     NodeExecutionResponse,
 )
+from app.services.engine.executor import WorkflowExecutor
+from app.services.engine.runner import stop_execution
 
 router = APIRouter(prefix="/executions", tags=["executions"])
 
@@ -172,6 +174,24 @@ async def cancel_execution(
         ExecutionStatus.FAILED,
         ExecutionStatus.CANCELLED,
     ):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Cannot cancel execution in terminal state '{execution.status.value}'.",
+        )
+
+    # Release the read transaction while the running task stops.
+    await db.commit()
+    if not await stop_execution(execution_id):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Execution is still stopping. Try again.",
+        )
+
+    await WorkflowExecutor(execution_id)._fail_running_nodes("Execution was cancelled")
+
+    # The run may have finished before the cancel reached it.
+    execution = (await db.execute(stmt.execution_options(populate_existing=True))).scalar_one()
+    if execution.status in (ExecutionStatus.COMPLETED, ExecutionStatus.FAILED):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"Cannot cancel execution in terminal state '{execution.status.value}'.",

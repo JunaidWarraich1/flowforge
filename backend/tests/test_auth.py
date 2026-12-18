@@ -123,3 +123,18 @@ async def test_refresh_token_is_rejected_on_protected_routes(client: AsyncClient
     )
     assert response.status_code == 200
     assert response.json()["email"] == test_user.email
+
+
+def test_token_without_exp_is_rejected():
+    from jose import jwt
+
+    from app.core.config import settings
+    from app.core.security import decode_token
+
+    token = jwt.encode(
+        {"sub": "1", "type": "access"},
+        settings.JWT_SECRET_KEY,
+        algorithm=settings.JWT_ALGORITHM,
+    )
+    with pytest.raises(ValueError):
+        decode_token(token)

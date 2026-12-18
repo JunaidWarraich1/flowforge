@@ -45,7 +45,7 @@ FlowForge validates canvas graphs as **Directed Acyclic Graphs (DAGs)** using Ka
 - **Conditional Branching:** Condition nodes evaluate expressions (`eq`, `neq`, `gt`, `lt`, `gte`, `lte`, `contains`, `exists`, `not_exists`) and activate `true` or `false` handles, marking deactivated downstream paths as `skipped`.
 - **Safe Cancellation & Timeouts:** The executor checks cancellation before each node and uses a single conditional `UPDATE` in `_finish_execution()` so terminal states (`completed`, `failed`, `cancelled`) are never overwritten. Executions exceeding `EXECUTION_TIMEOUT_SECONDS` (default `300s`) mark running node rows `failed` and terminate cleanly.
 - **Execution & Graph Limits:** Graph payloads are capped at **100 nodes** and **300 edges** (`422`). Active runs are capped via `MAX_ACTIVE_EXECUTIONS_PER_USER` (default `5`) and `MAX_CONCURRENT_EXECUTIONS` (default `20`), returning `429` when exceeded (stale rows older than `2 * EXECUTION_TIMEOUT_SECONDS` are ignored).
-- **Restricted Code Node (Off by Default):** Disabled unless `ENABLE_CODE_NODE=true`. When enabled, scripts run in a worker thread under a pure-Python **restricted AST interpreter** (no `eval`/`exec`, no `import`, no `def`/`class`/`lambda`/`with`, no `_`-prefixed identifiers, no `str % ...`, and no attribute reads outside explicit container/string methods) with hard bounds on steps (`10,000`), nesting depth (`50`), integer size (`4,096` bits / `1,000` string digits), strings (`100,000` chars), collections (`100,000` items), exponents/shifts (`1,000`), and timeouts (`30s` max). **It is not an OS-level sandbox and should not be enabled for untrusted users.**
+- **Restricted Code Node (Off by Default):** Disabled unless `ENABLE_CODE_NODE=true`. When enabled, scripts run in a worker thread under a pure-Python **restricted AST interpreter** (no `eval`/`exec`, no `import`, no `def`/`class`/`lambda`/`with`, no `_`-prefixed identifiers, no `str % ...`, and no attribute reads outside explicit container/string methods) with hard bounds on steps (`10,000`), nesting depth (`50`), integer size (`4,096` bits / `1,000` string digits), strings (`100,000` chars), collections (`100,000` items), exponents/shifts (`1,000`), and timeouts (`30s` max). The size of the final result is also capped (`1,000,000` values, counted through shared references, so `a = [a, a]` loops cannot build a huge result from a tiny object). **It is not an OS-level sandbox and should not be enabled for untrusted users.**
 
 ### 2. HTTP Request SSRF Protection
 - **Public `http`/`https` Only:** Rejects non-HTTP schemes, unresolvable hosts, and non-public IP targets (private, loopback, link-local/cloud metadata, CGNAT, reserved, multicast, unspecified, and NAT64 IPv6 `64:ff9b::/96`).
@@ -54,6 +54,7 @@ FlowForge validates canvas graphs as **Directed Acyclic Graphs (DAGs)** using Ka
 
 ### 3. Security, Configuration & Migrations
 - **Strict Auth & Role Isolation:** Public `/api/v1/auth/register` always assigns the `user` role. API routes and WebSocket connections require an `access` JWT (`refresh` tokens are rejected). Users only access their own workflows, executions, and dashboard metrics (admins can view all).
+- **Strict CORS:** Only origins listed in `BACKEND_CORS_ORIGINS` receive CORS headers; there is no wildcard or regex fallback (covered by `tests/test_cors.py`).
 - **Required Configuration:** `JWT_SECRET_KEY` (minimum 32 characters, cannot start with `change-me`) and `DATABASE_URL` have no defaults and must be configured explicitly via environment variables or `.env`.
 - **Alembic Migrations:** Schema creation and upgrades are managed solely via Alembic (`alembic upgrade head`); application startup never runs `create_all`.
 
@@ -89,7 +90,7 @@ See [`.env.example`](.env.example) and [`backend/.env.example`](backend/.env.exa
 | `REFRESH_TOKEN_EXPIRE_DAYS` | No | `7` | Refresh token lifetime in days. |
 | `APP_NAME` | No | `FlowForge` | FastAPI application title. |
 | `ENVIRONMENT` | No | `development` | Environment label returned by `/health`. |
-| `BACKEND_CORS_ORIGINS` | No | `["http://localhost:5173","http://localhost:3000"]` | JSON array or comma-separated allowed origins. |
+| `BACKEND_CORS_ORIGINS` | No | `["http://localhost:5173","http://localhost:3000"]` | JSON array or comma-separated allowed origins. **Only these origins are allowed.** In production set it to your frontend URL (for example `["https://your-frontend.vercel.app"]`), or the browser will block API calls. |
 | `ENABLE_CODE_NODE` | No | `false` | Enables the restricted AST `code` node when `true`. Keep `false` for untrusted users. |
 | `MAX_CONCURRENT_EXECUTIONS` | No | `20` | Soft global limit on active (`pending`/`running`) executions (`>= 1`). |
 | `MAX_ACTIVE_EXECUTIONS_PER_USER` | No | `5` | Soft per-user limit on active executions (`>= 1`). |
@@ -113,7 +114,7 @@ flowforge/
 │   │   ├── schemas/             # Pydantic v2 request/response contracts & graph size limits
 │   │   ├── services/engine/     # DAG graph, executor, runner, and node handlers
 │   │   └── main.py              # FastAPI app factory & lifespan
-│   ├── tests/                   # Pytest suite (165 tests, in-memory SQLite + offline fake DNS/HTTP)
+│   ├── tests/                   # Pytest suite (183 tests, in-memory SQLite + offline fake DNS/HTTP)
 │   ├── .env.example             # Backend environment template
 │   ├── alembic.ini              # Alembic configuration
 │   ├── Dockerfile               # Multi-stage Python 3.11 build (runs alembic upgrade head)
@@ -213,7 +214,7 @@ docker compose up --build
 ## Verification Status & Known Limits
 
 ### Verification Coverage
-- **Backend tests (`python -m pytest -q`):** **165 tests** pass using an isolated in-memory SQLite database (`StaticPool`) and offline fake DNS/HTTP fixtures in `backend/tests/conftest.py`. Migrations are also tested for upgrade/downgrade and SQLAlchemy model parity.
+- **Backend tests (`python -m pytest -q`):** **183 tests** pass using an isolated in-memory SQLite database (`StaticPool`) and offline fake DNS/HTTP fixtures in `backend/tests/conftest.py`. Migrations are also tested for upgrade/downgrade and SQLAlchemy model parity.
 - **Backend lint & format:** Verified with `ruff check .` and `ruff format --check .` (configured in `backend/ruff.toml`, CI runs on Python 3.11).
 - **Frontend build:** Verified with `npm run build` (`tsc -b && vite build`). **No frontend linter (ESLint) is configured.**
 - **Not verified in CI/local:** Full `docker compose up --build` runtime stack has not been executed inside Docker locally (the Alembic + Uvicorn startup sequence was tested outside Docker against PostgreSQL 16 and SQLite).
@@ -226,7 +227,10 @@ docker compose up --build
    - **DNS Rebinding Window:** `check_url_is_public` resolves DNS before `httpx` connects; a malicious authoritative DNS server could return a public IP during validation and an internal IP on connect.
    - **Proxy Environment Variables:** `httpx.AsyncClient` reads standard proxy environment variables (`HTTP_PROXY`/`HTTPS_PROXY`) if present in the host environment.
    - **Request Body Limit:** Response bodies are capped at `1 MB`, while outbound request body sizes are not explicitly capped.
-5. **Transitive Dependencies:** Direct packages in `backend/requirements.txt` and `backend/requirements-test.txt` are pinned with `==`, whereas transitive sub-dependencies are not locked in a separate lockfile.
+5. **Cancel vs. Finish Race:** The cancel endpoint reads the status and then writes `cancelled`, while the executor finishes with a conditional `UPDATE`. A run that finishes in the same instant a cancel request is handled can end up marked `cancelled`. The executor itself never overwrites a finished status.
+6. **Public Demo Account:** The login page has a 1-click demo button that signs in as `demo@flowforge.dev` with a password that is visible in the frontend source on purpose. Treat that account as public and never store anything private in it.
+7. **Dependency Advisories (checked with `pip-audit` and `npm audit`):** `python-jose` 3.5.0 (algorithm confusion with asymmetric keys) and `ecdsa` (Minerva timing attack on ECDSA signing) have no fixed release; FlowForge signs tokens with HS256 and a shared secret only, so neither code path is used. `react-router-dom` 6.x has open-redirect advisories fixed only in 7.x; FlowForge only navigates to fixed paths and server-generated IDs, never to user-supplied URLs, and the 7.x upgrade has not been tested in a browser. `dompurify` (pulled in by `monaco-editor`) is only used by the code editor widget.
+8. **Transitive Dependencies:** Direct packages in `backend/requirements.txt` and `backend/requirements-test.txt` are pinned with `==`, whereas transitive sub-dependencies are not locked in a separate lockfile.
 
 ---
 
