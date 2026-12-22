@@ -1,6 +1,5 @@
 import os
 from collections.abc import AsyncGenerator
-from urllib.parse import parse_qs, urlencode, urlparse, urlunparse
 
 from sqlalchemy.ext.asyncio import (
     AsyncSession,
@@ -9,6 +8,7 @@ from sqlalchemy.ext.asyncio import (
 )
 
 from app.core.config import settings
+from app.db.url import normalize_database_url
 
 engine_kwargs = {"echo": False, "future": True}
 
@@ -28,22 +28,7 @@ if clean_db_url.startswith("sqlite"):
     engine_kwargs["connect_args"] = {"check_same_thread": False}
 
 # Normalize driver and query parameters for SQLAlchemy asyncpg (e.g. Neon PostgreSQL)
-if clean_db_url.startswith("postgresql://"):
-    clean_db_url = clean_db_url.replace("postgresql://", "postgresql+asyncpg://", 1)
-elif clean_db_url.startswith("postgres://"):
-    clean_db_url = clean_db_url.replace("postgres://", "postgresql+asyncpg://", 1)
-
-parsed = urlparse(clean_db_url)
-if "asyncpg" in parsed.scheme:
-    query_params = parse_qs(parsed.query)
-    # asyncpg does not accept channel_binding
-    query_params.pop("channel_binding", None)
-    # asyncpg requires ssl instead of sslmode
-    if "sslmode" in query_params:
-        query_params.pop("sslmode")
-        query_params["ssl"] = ["require"]
-    new_query = urlencode([(k, v[0]) for k, v in query_params.items()])
-    clean_db_url = urlunparse(parsed._replace(query=new_query))
+clean_db_url = normalize_database_url(clean_db_url)
 
 engine = create_async_engine(
     clean_db_url,

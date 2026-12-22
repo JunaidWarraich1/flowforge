@@ -115,7 +115,7 @@ flowforge/
 │   │   ├── schemas/             # Pydantic v2 request/response contracts & graph size limits
 │   │   ├── services/engine/     # DAG graph, executor, runner, and node handlers
 │   │   └── main.py              # FastAPI app factory & lifespan
-│   ├── tests/                   # Pytest suite (187 tests, in-memory SQLite + offline fake DNS/HTTP)
+│   ├── tests/                   # Pytest suite (194 tests, in-memory SQLite + offline fake DNS/HTTP)
 │   ├── .env.example             # Backend environment template
 │   ├── alembic.ini              # Alembic configuration
 │   ├── Dockerfile               # Multi-stage Python 3.11 build (runs alembic upgrade head)
@@ -150,6 +150,7 @@ flowforge/
 ## Database Migrations
 
 - **New database:** Run `alembic upgrade head` from `backend/` (the backend `Dockerfile` runs `alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port 8000`).
+- **Neon and other hosted PostgreSQL URLs:** `DATABASE_URL` may end with `?sslmode=require&channel_binding=require`, as Neon shows it. Both the app and Alembic rewrite it for the asyncpg driver (`app/db/url.py`: `sslmode=require` becomes `ssl=require`, `channel_binding` is dropped), so the same string works for `alembic upgrade head` and for the running app.
 - **Pre-existing database created before Alembic:** If your database already has the four application tables (`users`, `workflows`, `executions`, `node_executions`) but no `alembic_version` table, stamp it once before running future migrations:
   ```bash
   alembic stamp 0001
@@ -216,7 +217,7 @@ docker compose up --build
 ## Verification Status & Known Limits
 
 ### Verification Coverage
-- **Backend tests (`python -m pytest -q`):** **187 tests** pass using an isolated in-memory SQLite database (`StaticPool`) and offline fake DNS/HTTP fixtures in `backend/tests/conftest.py`. Migrations are also tested for upgrade/downgrade and SQLAlchemy model parity.
+- **Backend tests (`python -m pytest -q`):** **194 tests** pass using an isolated in-memory SQLite database (`StaticPool`) and offline fake DNS/HTTP fixtures in `backend/tests/conftest.py`. Migrations are also tested for upgrade/downgrade and SQLAlchemy model parity.
 - **Backend lint & format:** Verified with `ruff check .` and `ruff format --check .` (configured in `backend/ruff.toml`, CI runs on Python 3.11).
 - **Frontend build:** Verified with `npm run build` (`tsc -b && vite build`). **No frontend linter (ESLint) is configured.**
 - **Not verified in CI/local:** Full `docker compose up --build` runtime stack has not been executed inside Docker locally (the Alembic + Uvicorn startup sequence was tested outside Docker against PostgreSQL 16 and SQLite).

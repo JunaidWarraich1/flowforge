@@ -9,6 +9,7 @@ import app.models  # noqa: F401
 from alembic import context
 from app.core.config import settings
 from app.db.base import Base
+from app.db.url import normalize_database_url
 
 config = context.config
 
@@ -17,8 +18,9 @@ if config.config_file_name is not None:
 
 target_metadata = Base.metadata
 
-# Use DATABASE_URL from pydantic settings
-db_url = settings.DATABASE_URL
+# Use DATABASE_URL from pydantic settings, cleaned the same way as in app/db/session.py
+# (Neon URLs end with ?sslmode=require&channel_binding=require, which asyncpg rejects).
+db_url = normalize_database_url(settings.DATABASE_URL)
 config.set_main_option("sqlalchemy.url", db_url)
 
 
@@ -44,7 +46,7 @@ def do_run_migrations(connection: Connection) -> None:
 
 async def run_async_migrations() -> None:
     configuration = config.get_section(config.config_ini_section, {})
-    configuration["sqlalchemy.url"] = settings.DATABASE_URL
+    configuration["sqlalchemy.url"] = db_url
 
     connectable = async_engine_from_config(
         configuration,
