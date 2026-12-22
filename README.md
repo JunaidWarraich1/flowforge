@@ -115,7 +115,7 @@ flowforge/
 │   │   ├── schemas/             # Pydantic v2 request/response contracts & graph size limits
 │   │   ├── services/engine/     # DAG graph, executor, runner, and node handlers
 │   │   └── main.py              # FastAPI app factory & lifespan
-│   ├── tests/                   # Pytest suite (194 tests, in-memory SQLite + offline fake DNS/HTTP)
+│   ├── tests/                   # Pytest suite (197 tests, in-memory SQLite + offline fake DNS/HTTP)
 │   ├── .env.example             # Backend environment template
 │   ├── alembic.ini              # Alembic configuration
 │   ├── Dockerfile               # Multi-stage Python 3.11 build (runs alembic upgrade head)
@@ -202,7 +202,7 @@ npm run build
 
 ### 3. Docker Compose (Optional)
 
-Requires a `.env` file next to `docker-compose.yml` defining `JWT_SECRET_KEY` (at least 32 characters, not starting with `change-me`):
+Requires a `.env` file next to `docker-compose.yml` defining `JWT_SECRET_KEY` (at least 32 characters, not starting with `change-me`) and `POSTGRES_PASSWORD` (the password for the local Postgres container; use letters and digits only, because it is placed inside the database URL). There is no default password in the repository. If you started the stack before with the old password, a saved database volume still uses it: either set `POSTGRES_PASSWORD` to that old value or remove the volume with `docker compose down -v` (this deletes the local data).
 
 ```bash
 docker compose up --build
@@ -217,7 +217,7 @@ docker compose up --build
 ## Verification Status & Known Limits
 
 ### Verification Coverage
-- **Backend tests (`python -m pytest -q`):** **194 tests** pass using an isolated in-memory SQLite database (`StaticPool`) and offline fake DNS/HTTP fixtures in `backend/tests/conftest.py`. Migrations are also tested for upgrade/downgrade and SQLAlchemy model parity.
+- **Backend tests (`python -m pytest -q`):** **197 tests** pass using an isolated in-memory SQLite database (`StaticPool`) and offline fake DNS/HTTP fixtures in `backend/tests/conftest.py`. Migrations are also tested for upgrade/downgrade and SQLAlchemy model parity.
 - **Backend lint & format:** Verified with `ruff check .` and `ruff format --check .` (configured in `backend/ruff.toml`, CI runs on Python 3.11).
 - **Frontend build:** Verified with `npm run build` (`tsc -b && vite build`). **No frontend linter (ESLint) is configured.**
 - **Not verified in CI/local:** Full `docker compose up --build` runtime stack has not been executed inside Docker locally (the Alembic + Uvicorn startup sequence was tested outside Docker against PostgreSQL 16 and SQLite).
