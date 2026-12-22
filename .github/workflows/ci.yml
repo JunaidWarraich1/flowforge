@@ -65,3 +65,5 @@ jobs:
       - run: docker compose build
         env:
           JWT_SECRET_KEY: ci-only-docker-build-secret-0123456789-abcdefghij
+          # Test-only value. docker-compose.yml requires it, so `docker compose build` needs one.
+          POSTGRES_PASSWORD: ci-only-docker-build-password
