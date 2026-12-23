@@ -1,8 +1,13 @@
+import re
 from abc import ABC, abstractmethod
 from typing import Any
 
 # Largest text a single {placeholder} template may expand to.
 MAX_INTERPOLATED_LENGTH = 5_000_000
+
+# A placeholder is a path only: {$}, {$.user.name}, {count}. Any other brace, such as
+# the braces of a JSON body, is ordinary text and must be left alone.
+PLACEHOLDER = re.compile(r"\{\s*(\$(?:\.[\w-]+)*|[A-Za-z_][\w-]*(?:\.[\w-]+)*)\s*\}")
 
 
 def check_value_size(value: Any, limit: int) -> int:
@@ -61,13 +66,11 @@ def interpolate_template(template_str: str, data: Any) -> str:
     if not isinstance(template_str, str):
         return str(template_str)
 
-    import re
-
     length = len(template_str)
 
     def replace_match(match: re.Match) -> str:
         nonlocal length
-        var_path = match.group(1).strip()
+        var_path = match.group(1)
         val = resolve_path(data, var_path)
         text = "" if val is None else str(val)
         length += len(text)
@@ -76,7 +79,7 @@ def interpolate_template(template_str: str, data: Any) -> str:
             raise ValueError(f"Template result is longer than {MAX_INTERPOLATED_LENGTH} characters")
         return text
 
-    return re.sub(r"\{([^}]+)\}", replace_match, template_str)
+    return PLACEHOLDER.sub(replace_match, template_str)
 
 
 class BaseNode(ABC):
