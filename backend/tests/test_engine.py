@@ -280,3 +280,19 @@ async def test_code_node_is_disabled_by_default(monkeypatch):
     node = CodeNode()
     with pytest.raises(ValueError, match="disabled"):
         await node.execute({}, {"code": "1 + 1"})
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("seconds", "expected"), [(99999, 300.0), (300, 300.0), (-5, 0.0)])
+async def test_delay_is_clamped(monkeypatch, seconds, expected):
+    waited = []
+
+    async def fake_sleep(duration):
+        waited.append(duration)
+
+    monkeypatch.setattr("app.services.engine.nodes.delay.asyncio.sleep", fake_sleep)
+
+    output = await DelayNode().execute({}, {"seconds": seconds})
+
+    assert waited == [expected]
+    assert output["delayed_seconds"] == expected
