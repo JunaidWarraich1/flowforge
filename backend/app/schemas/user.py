@@ -3,6 +3,7 @@ from datetime import datetime
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
 
+from app.core.security import MAX_PASSWORD_BYTES, password_is_too_long
 from app.models.user import UserRole
 
 
@@ -18,6 +19,16 @@ class UserCreate(BaseModel):
         if not cleaned:
             raise ValueError("Full name cannot be blank or whitespace-only")
         return cleaned
+
+    @field_validator("password")
+    @classmethod
+    def validate_password_bytes(cls, v: str) -> str:
+        if password_is_too_long(v):
+            raise ValueError(
+                f"Password must be at most {MAX_PASSWORD_BYTES} bytes "
+                "(accented letters and emoji count as 2 to 4 bytes each)"
+            )
+        return v
 
 
 class UserLogin(BaseModel):

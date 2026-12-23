@@ -8,12 +8,24 @@ from app.core.config import settings
 
 pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
 
+# bcrypt only reads the first 72 BYTES of a password (accented letters and emoji take 2 to 4
+# bytes each). Longer passwords are refused instead of being silently cut short.
+MAX_PASSWORD_BYTES = 72
+
+
+def password_is_too_long(password: str) -> bool:
+    return len(password.encode("utf-8")) > MAX_PASSWORD_BYTES
+
 
 def verify_password(plain_password: str, hashed_password: str) -> bool:
+    if password_is_too_long(plain_password):
+        return False  # no stored password can be this long, and passlib would raise an error
     return pwd_context.verify(plain_password, hashed_password)
 
 
 def get_password_hash(password: str) -> str:
+    if password_is_too_long(password):
+        raise ValueError(f"Password must be at most {MAX_PASSWORD_BYTES} bytes")
     return pwd_context.hash(password)
 
 

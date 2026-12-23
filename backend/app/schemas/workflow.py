@@ -30,6 +30,8 @@ class GraphData(BaseModel):
 
 MAX_GRAPH_NODES = 100
 MAX_GRAPH_EDGES = 300
+MAX_NAME_LENGTH = 200  # same as the workflows.name column
+MAX_DESCRIPTION_LENGTH = 5000
 
 
 def check_graph_size(graph: dict[str, Any] | None) -> dict[str, Any] | None:
@@ -45,8 +47,8 @@ def check_graph_size(graph: dict[str, Any] | None) -> dict[str, Any] | None:
 
 
 class WorkflowCreate(BaseModel):
-    name: str = Field(..., min_length=1, max_length=200)
-    description: str | None = None
+    name: str = Field(..., min_length=1, max_length=MAX_NAME_LENGTH)
+    description: str | None = Field(default=None, max_length=MAX_DESCRIPTION_LENGTH)
     graph: dict[str, Any] | None = None
 
     @field_validator("graph")
@@ -64,8 +66,8 @@ class WorkflowCreate(BaseModel):
 
 
 class WorkflowUpdate(BaseModel):
-    name: str | None = None
-    description: str | None = None
+    name: str | None = Field(default=None, max_length=MAX_NAME_LENGTH)
+    description: str | None = Field(default=None, max_length=MAX_DESCRIPTION_LENGTH)
     status: WorkflowStatus | None = None
     graph: dict[str, Any] | None = None
 

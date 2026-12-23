@@ -56,6 +56,7 @@ FlowForge validates canvas graphs as **Directed Acyclic Graphs (DAGs)** using Ka
 ### 3. Security, Configuration & Migrations
 - **Strict Auth & Role Isolation:** Public `/api/v1/auth/register` always assigns the `user` role. API routes and WebSocket connections require an `access` JWT (`refresh` tokens are rejected). Users only access their own workflows, executions, and dashboard metrics (admins can view all).
 - **Strict CORS:** Only origins listed in `BACKEND_CORS_ORIGINS` receive CORS headers; there is no wildcard or regex fallback (covered by `tests/test_cors.py`).
+- **Input Limits:** Passwords are limited to **72 bytes** (bcrypt only reads that much, and accented letters or emoji take 2 to 4 bytes each); longer passwords are rejected at registration (`422`) and never match at login (`401`). Workflow names are limited to 200 characters and descriptions to 5,000, on both create and update (`422`). Any request body over `MAX_REQUEST_BODY_BYTES` (default 1 MB) is refused with `413` before it is stored. Registering the same email twice, even at the same moment, returns `400`.
 - **Required Configuration:** `JWT_SECRET_KEY` (minimum 32 characters, cannot start with `change-me`) and `DATABASE_URL` have no defaults and must be configured explicitly via environment variables or `.env`.
 - **Alembic Migrations:** Schema creation and upgrades are managed solely via Alembic (`alembic upgrade head`); application startup never runs `create_all`.
 
@@ -96,6 +97,7 @@ See [`.env.example`](.env.example) and [`backend/.env.example`](backend/.env.exa
 | `MAX_CONCURRENT_EXECUTIONS` | No | `20` | Global limit on active (`pending`/`running`) executions (`>= 1`). |
 | `MAX_ACTIVE_EXECUTIONS_PER_USER` | No | `5` | Per-user limit on active executions (`>= 1`). |
 | `EXECUTION_TIMEOUT_SECONDS` | No | `300` | Maximum duration for a single workflow execution (`>= 1`). |
+| `MAX_REQUEST_BODY_BYTES` | No | `1000000` | Largest request body the API accepts (`>= 1024`); bigger requests get `413`. |
 | `VITE_API_URL` | No | `http://localhost:8000` | Frontend API base URL for Vite builds. |
 
 ---
@@ -115,7 +117,7 @@ flowforge/
 │   │   ├── schemas/             # Pydantic v2 request/response contracts & graph size limits
 │   │   ├── services/engine/     # DAG graph, executor, runner, and node handlers
 │   │   └── main.py              # FastAPI app factory & lifespan
-│   ├── tests/                   # Pytest suite (197 tests, in-memory SQLite + offline fake DNS/HTTP)
+│   ├── tests/                   # Pytest suite (217 tests, in-memory SQLite + offline fake DNS/HTTP)
 │   ├── .env.example             # Backend environment template
 │   ├── alembic.ini              # Alembic configuration
 │   ├── Dockerfile               # Multi-stage Python 3.11 build (runs alembic upgrade head)
@@ -217,7 +219,7 @@ docker compose up --build
 ## Verification Status & Known Limits
 
 ### Verification Coverage
-- **Backend tests (`python -m pytest -q`):** **197 tests** pass using an isolated in-memory SQLite database (`StaticPool`) and offline fake DNS/HTTP fixtures in `backend/tests/conftest.py`. Migrations are also tested for upgrade/downgrade and SQLAlchemy model parity.
+- **Backend tests (`python -m pytest -q`):** **217 tests** pass using an isolated in-memory SQLite database (`StaticPool`) and offline fake DNS/HTTP fixtures in `backend/tests/conftest.py`. Migrations are also tested for upgrade/downgrade and SQLAlchemy model parity.
 - **Backend lint & format:** Verified with `ruff check .` and `ruff format --check .` (configured in `backend/ruff.toml`, CI runs on Python 3.11).
 - **Frontend build:** Verified with `npm run build` (`tsc -b && vite build`). **No frontend linter (ESLint) is configured.**
 - **Not verified in CI/local:** Full `docker compose up --build` runtime stack has not been executed inside Docker locally (the Alembic + Uvicorn startup sequence was tested outside Docker against PostgreSQL 16 and SQLite).
@@ -229,11 +231,12 @@ docker compose up --build
 4. **HTTP Request / SSRF Caveats:**
    - **DNS Rebinding Window:** `check_url_is_public` resolves DNS before `httpx` connects; a malicious authoritative DNS server could return a public IP during validation and an internal IP on connect.
    - **Proxy Environment Variables:** `httpx.AsyncClient` reads standard proxy environment variables (`HTTP_PROXY`/`HTTPS_PROXY`) if present in the host environment.
-   - **Request Body Limit:** Response bodies are capped at `1 MB`, while outbound request body sizes are not explicitly capped. Incoming API request bodies (workflow graphs and node config values) have no byte limit beyond the node and edge counts.
+   - **Request Body Limit:** Response bodies are capped at `1 MB`, while outbound request body sizes are not explicitly capped. Incoming API request bodies are limited to `MAX_REQUEST_BODY_BYTES` (1 MB by default), so workflow graphs, node config values and execution input cannot be larger than that.
 5. **Cancellation Only Reaches This Process:** `stop_execution` can only stop tasks started by the same process (`running_tasks` in `runner.py`). With several server processes or serverless instances, a cancel handled by another process marks the run `cancelled` but cannot stop the task. A Code node runs in a worker thread that cannot be interrupted; it stops at its own step or time limit (`30s` at most). If a run finishes just before the cancel is applied, the cancel returns `400` and the finished status is kept.
 6. **Public Demo Account:** The login page has a 1-click demo button that signs in as `demo@flowforge.dev` with a password that is visible in the frontend source on purpose. Treat that account as public and never store anything private in it.
-7. **Dependency Advisories (checked with `pip-audit` and `npm audit`):** `python-jose` 3.5.0 (algorithm confusion with asymmetric keys) and `ecdsa` (Minerva timing attack on ECDSA signing) have no fixed release; FlowForge signs tokens with HS256 and a shared secret only, so neither code path is used. `react-router-dom` 6.x has open-redirect advisories fixed only in 7.x; FlowForge only navigates to fixed paths and server-generated IDs, never to user-supplied URLs, and the 7.x upgrade has not been tested in a browser. `dompurify` (pulled in by `monaco-editor`) is only used by the code editor widget.
+7. **Dependency Advisories (checked with `pip-audit` and `npm audit` on 2026-12-23):** `python-jose` 3.5.0 (algorithm confusion with asymmetric keys) and `ecdsa` (Minerva timing attack on ECDSA signing) have no fixed release; FlowForge signs tokens with HS256 and a shared secret only, so neither code path is used. `react-router-dom` 6.x has open-redirect and regex-slowdown (ReDoS) advisories fixed only in 7.x; FlowForge only navigates to fixed paths and server-generated IDs, never to user-supplied URLs, and the 7.x upgrade has not been tested in a browser. `vite` 5 (reported as critical) and `esbuild` have advisories about the development server started by `npm run dev`; they do not affect the production build, which is plain static files, but do not expose `npm run dev` to an untrusted network. Fixing them needs Vite 8, a major upgrade that has not been tested. `dompurify`, which `monaco-editor` pins to a vulnerable version, is forced to `3.5.1` with an `overrides` entry in `frontend/package.json`.
 8. **Transitive Dependencies:** Direct packages in `backend/requirements.txt` and `backend/requirements-test.txt` are pinned with `==`, whereas transitive sub-dependencies are not locked in a separate lockfile.
+9. **No Login Rate Limiting:** There is no limit on failed login attempts and no account lockout, so a determined attacker could try many passwords. Put a rate limit in front of the API (for example at the reverse proxy or the hosting platform) before exposing it to untrusted users.
 
 ---
 
