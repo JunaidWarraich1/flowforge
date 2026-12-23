@@ -19,8 +19,13 @@ from app.models.execution import (
 from app.models.workflow import Workflow
 from app.services.engine.graph import WorkflowGraph
 from app.services.engine.nodes import get_node_handler
+from app.services.engine.nodes.base import check_value_size
 
 logger = logging.getLogger("flowforge.engine.executor")
+
+# Outputs are kept in memory and saved, so both one node and a whole run are capped.
+MAX_NODE_OUTPUT_SIZE = 5_000_000
+MAX_RUN_OUTPUT_SIZE = 20_000_000
 
 TERMINAL_STATUSES = (
     ExecutionStatus.COMPLETED,
@@ -163,6 +168,7 @@ class WorkflowExecutor:
         node_outputs: dict[str, dict[str, Any]] = {}
         active_branches: dict[str, str] = {}  # node_id -> chosen branch ("true" / "false")
         skipped_nodes: set[str] = set()
+        run_output_size = 0
 
         initial_input = execution.input_data or {}
         topological_order = graph.get_topological_order()
@@ -228,6 +234,12 @@ class WorkflowExecutor:
                 handler = get_node_handler(node_type)
                 output = await handler.execute(node_input, node_config)
                 duration_ms = int((time.perf_counter() - start_time) * 1000)
+
+                run_output_size += check_value_size(output, MAX_NODE_OUTPUT_SIZE)
+                if run_output_size > MAX_RUN_OUTPUT_SIZE:
+                    raise ValueError(
+                        f"Run output is too large (limit is {MAX_RUN_OUTPUT_SIZE} values)"
+                    )
 
                 node_outputs[node_id] = output
 

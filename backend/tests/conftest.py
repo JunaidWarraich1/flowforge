@@ -5,12 +5,13 @@ from collections.abc import AsyncGenerator
 import pytest
 import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
+from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import (
     AsyncSession,
     async_sessionmaker,
     create_async_engine,
 )
-from sqlalchemy.pool import StaticPool
+from sqlalchemy.pool import NullPool, StaticPool
 
 # Set test environment
 os.environ["ENVIRONMENT"] = "testing"
@@ -25,14 +26,21 @@ from app.db.base import Base
 from app.main import app
 from app.models.user import User, UserRole
 
-# Isolated in-memory SQLite test database
-TEST_DATABASE_URL = "sqlite+aiosqlite:///:memory:"
+# Isolated in-memory SQLite by default. CI also runs the suite on PostgreSQL.
+TEST_DATABASE_URL = os.environ.get("TEST_DATABASE_URL", "sqlite+aiosqlite:///:memory:")
 
-test_engine = create_async_engine(
-    TEST_DATABASE_URL,
-    connect_args={"check_same_thread": False},
-    poolclass=StaticPool,
-)
+if TEST_DATABASE_URL.startswith("sqlite"):
+    test_engine = create_async_engine(
+        TEST_DATABASE_URL,
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+else:
+    # The tests drop every table at the end, so never accept a database that is not for tests.
+    if "test" not in (make_url(TEST_DATABASE_URL).database or ""):
+        raise RuntimeError("TEST_DATABASE_URL must point to a database with 'test' in its name")
+    # Each test has its own event loop, so connections must not be reused between tests.
+    test_engine = create_async_engine(TEST_DATABASE_URL, poolclass=NullPool)
 
 TestingSessionLocal = async_sessionmaker(
     bind=test_engine,

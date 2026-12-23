@@ -8,7 +8,7 @@ from collections.abc import Callable
 from typing import Any
 
 from app.core.config import settings
-from app.services.engine.nodes.base import BaseNode
+from app.services.engine.nodes.base import BaseNode, check_value_size
 
 MAX_CODE_LENGTH = 10_000
 MAX_AST_NODES = 1_000
@@ -43,23 +43,9 @@ def _check_output_size(value: Any) -> None:
     """Reject a result that is too big once it is written out as JSON.
 
     The per-collection limits do not see shared references: `a = [a, a]` repeated 40
-    times is tiny in memory but has 2**40 items when saved. This walk counts every
-    item again each time it is reached (no memo), so aliasing and cycles hit the limit.
+    times is tiny in memory but has 2**40 items when saved.
     """
-    budget = MAX_OUTPUT_SIZE
-    stack = [value]
-    while stack:
-        item = stack.pop()
-        budget -= 1
-        if isinstance(item, str):
-            budget -= len(item)
-        elif isinstance(item, dict):
-            stack.extend(item.keys())
-            stack.extend(item.values())
-        elif isinstance(item, (list, tuple, set, frozenset)):
-            stack.extend(item)
-        if budget < 0:
-            raise ValueError(f"Result is too large (limit is {MAX_OUTPUT_SIZE} values)")
+    check_value_size(value, MAX_OUTPUT_SIZE)
 
 
 def _safe_int(value: Any = 0, *args: Any) -> int:

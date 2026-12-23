@@ -45,6 +45,7 @@ FlowForge validates canvas graphs as **Directed Acyclic Graphs (DAGs)** using Ka
 - **Conditional Branching:** Condition nodes evaluate expressions (`eq`, `neq`, `gt`, `lt`, `gte`, `lte`, `contains`, `exists`, `not_exists`) and activate `true` or `false` handles, marking deactivated downstream paths as `skipped`.
 - **Safe Cancellation & Timeouts:** The cancel endpoint stops the running task first (even in the middle of an HTTP request or a delay) and only then marks the run `cancelled`; if the task has not stopped after 10 seconds it returns `409` and leaves the status unchanged. The executor also checks cancellation before each node and uses a single conditional `UPDATE` in `_finish_execution()` so terminal states (`completed`, `failed`, `cancelled`) are never overwritten. Executions exceeding `EXECUTION_TIMEOUT_SECONDS` (default `300s`) mark running node rows `failed` and terminate cleanly.
 - **Execution & Graph Limits:** Graph payloads are capped at **100 nodes** and **300 edges** (`422`). Active runs are capped via `MAX_ACTIVE_EXECUTIONS_PER_USER` (default `5`) and `MAX_CONCURRENT_EXECUTIONS` (default `20`), returning `429` when exceeded (stale rows older than `2 * EXECUTION_TIMEOUT_SECONDS` are ignored).
+- **Output Limits:** A node's output is capped at **5,000,000** (items plus string characters) and a whole run at **20,000,000**, and a `{...}` template cannot expand past 5,000,000 characters. A run that goes over fails.
 - **Run Snapshots:** Each execution stores a copy of the workflow graph taken when it is triggered (`executions.graph_snapshot`), so editing a workflow afterwards does not change a pending or running run. Runs created before migration `0002` have no snapshot and use the current graph.
 - **Restricted Code Node (Off by Default):** Disabled unless `ENABLE_CODE_NODE=true`. When enabled, scripts run in a worker thread under a pure-Python **restricted AST interpreter** (no `eval`/`exec`, no `import`, no `def`/`class`/`lambda`/`with`, no `_`-prefixed identifiers, no `str % ...`, and no attribute reads outside explicit container/string methods) with hard bounds on steps (`10,000`), nesting depth (`50`), integer size (`4,096` bits / `1,000` string digits), strings (`100,000` chars), collections (`100,000` items), exponents/shifts (`1,000`), and timeouts (`30s` max). The size of the final result is also capped (`1,000,000` values, counted through shared references, so `a = [a, a]` loops cannot build a huge result from a tiny object). **It is not an OS-level sandbox and should not be enabled for untrusted users.**
 
@@ -106,7 +107,7 @@ See [`.env.example`](.env.example) and [`backend/.env.example`](backend/.env.exa
 
 ```
 flowforge/
-├── .github/workflows/ci.yml     # CI: backend-lint, backend-test, frontend-build, docker-build
+├── .github/workflows/ci.yml     # CI: backend lint, tests (SQLite, PostgreSQL), frontend build, docker build
 ├── backend/
 │   ├── alembic/                 # Alembic migrations (0001_initial_schema.py, 0002_add_execution_graph_snapshot.py)
 │   ├── app/
@@ -117,7 +118,7 @@ flowforge/
 │   │   ├── schemas/             # Pydantic v2 request/response contracts & graph size limits
 │   │   ├── services/engine/     # DAG graph, executor, runner, and node handlers
 │   │   └── main.py              # FastAPI app factory & lifespan
-│   ├── tests/                   # Pytest suite (217 tests, in-memory SQLite + offline fake DNS/HTTP)
+│   ├── tests/                   # Pytest suite (226 tests, in-memory SQLite or PostgreSQL + offline fake DNS/HTTP)
 │   ├── .env.example             # Backend environment template
 │   ├── alembic.ini              # Alembic configuration
 │   ├── Dockerfile               # Multi-stage Python 3.11 build (runs alembic upgrade head)
@@ -219,21 +220,21 @@ docker compose up --build
 ## Verification Status & Known Limits
 
 ### Verification Coverage
-- **Backend tests (`python -m pytest -q`):** **217 tests** pass using an isolated in-memory SQLite database (`StaticPool`) and offline fake DNS/HTTP fixtures in `backend/tests/conftest.py`. Migrations are also tested for upgrade/downgrade and SQLAlchemy model parity.
+- **Backend tests (`python -m pytest -q`):** **225 tests** pass, and 1 PostgreSQL-only test is skipped, using an isolated in-memory SQLite database (`StaticPool`) and offline fake DNS/HTTP fixtures in `backend/tests/conftest.py`. CI also runs the suite on PostgreSQL 16 (**226 tests**): set `TEST_DATABASE_URL` to a database with `test` in its name (its tables are dropped afterwards). Migrations are also tested for upgrade/downgrade and SQLAlchemy model parity.
 - **Backend lint & format:** Verified with `ruff check .` and `ruff format --check .` (configured in `backend/ruff.toml`, CI runs on Python 3.11).
 - **Frontend build:** Verified with `npm run build` (`tsc -b && vite build`). **No frontend linter (ESLint) is configured.**
 - **Not verified in CI/local:** Full `docker compose up --build` runtime stack has not been executed inside Docker locally (the Alembic + Uvicorn startup sequence was tested outside Docker against PostgreSQL 16 and SQLite).
 
 ### Known Limits
 1. **In-Process Execution Queue:** Workflow executions run as `asyncio` tasks inside the web process (`backend/app/services/engine/runner.py`) with no durable external queue or worker pool. Active runs are lost if the server restarts, and there is no startup recovery: an interrupted run stays `pending`/`running` in the database, and stops counting toward the limits after `2 * EXECUTION_TIMEOUT_SECONDS`.
-2. **Concurrency Limit Locking:** The limit check and the insert of the execution row run under one lock (`execution_slot` in `runner.py`): an in-process lock, plus a PostgreSQL advisory lock that also covers several server processes. On SQLite the lock only covers one process. `tests/test_simultaneous_triggers.py` checks this with SQLite; the PostgreSQL advisory-lock path is not covered by the automated tests.
+2. **Concurrency Limit Locking:** The limit check and the insert of the execution row run under one lock (`execution_slot` in `runner.py`): an in-process lock, plus a PostgreSQL advisory lock that also covers several server processes. On SQLite the lock only covers one process. `tests/test_simultaneous_triggers.py` checks this with SQLite, and `tests/test_postgres_lock.py` checks the PostgreSQL advisory lock in CI.
 3. **Code Node Is Not an OS Sandbox:** Even with `ENABLE_CODE_NODE=true` and the restricted AST interpreter, code executes in a thread inside the backend process without OS/container isolation. Keep `ENABLE_CODE_NODE=false` (the default) unless workflows are authored only by trusted operators.
 4. **HTTP Request / SSRF Caveats:**
    - **DNS Rebinding Window:** `check_url_is_public` resolves DNS before `httpx` connects; a malicious authoritative DNS server could return a public IP during validation and an internal IP on connect.
    - **Proxy Environment Variables:** `httpx.AsyncClient` reads standard proxy environment variables (`HTTP_PROXY`/`HTTPS_PROXY`) if present in the host environment.
    - **Request Body Limit:** Response bodies are capped at `1 MB`, while outbound request body sizes are not explicitly capped. Incoming API request bodies are limited to `MAX_REQUEST_BODY_BYTES` (1 MB by default), so workflow graphs, node config values and execution input cannot be larger than that.
 5. **Cancellation Only Reaches This Process:** `stop_execution` can only stop tasks started by the same process (`running_tasks` in `runner.py`). With several server processes or serverless instances, a cancel handled by another process marks the run `cancelled` but cannot stop the task. A Code node runs in a worker thread that cannot be interrupted; it stops at its own step or time limit (`30s` at most). If a run finishes just before the cancel is applied, the cancel returns `400` and the finished status is kept.
-6. **Public Demo Account:** The login page has a 1-click demo button that signs in as `demo@flowforge.dev` with a password that is visible in the frontend source on purpose. Treat that account as public and never store anything private in it.
+6. **Public Demo Account:** The login page has a 1-click demo button that signs in as `demo@flowforge.dev` with a password that is visible in the frontend source on purpose. Treat that account as public and never store anything private in it. It must stay a normal `user` account: never give it the `admin` role.
 7. **Dependency Advisories (checked with `pip-audit` and `npm audit` on 2026-12-23):** `python-jose` 3.5.0 (algorithm confusion with asymmetric keys) and `ecdsa` (Minerva timing attack on ECDSA signing) have no fixed release; FlowForge signs tokens with HS256 and a shared secret only, so neither code path is used. `react-router-dom` 6.x has open-redirect and regex-slowdown (ReDoS) advisories fixed only in 7.x; FlowForge only navigates to fixed paths and server-generated IDs, never to user-supplied URLs, and the 7.x upgrade has not been tested in a browser. `vite` 5 (reported as critical) and `esbuild` have advisories about the development server started by `npm run dev`; they do not affect the production build, which is plain static files, but do not expose `npm run dev` to an untrusted network. Fixing them needs Vite 8, a major upgrade that has not been tested. `dompurify`, which `monaco-editor` pins to a vulnerable version, is forced to `3.5.1` with an `overrides` entry in `frontend/package.json`.
 8. **Transitive Dependencies:** Direct packages in `backend/requirements.txt` and `backend/requirements-test.txt` are pinned with `==`, whereas transitive sub-dependencies are not locked in a separate lockfile.
 9. **No Login Rate Limiting:** There is no limit on failed login attempts and no account lockout, so a determined attacker could try many passwords. Put a rate limit in front of the API (for example at the reverse proxy or the hosting platform) before exposing it to untrusted users.
