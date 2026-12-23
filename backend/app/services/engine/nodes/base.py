@@ -1,6 +1,32 @@
 from abc import ABC, abstractmethod
 from typing import Any
 
+# Largest text a single {placeholder} template may expand to.
+MAX_INTERPOLATED_LENGTH = 5_000_000
+
+
+def check_value_size(value: Any, limit: int) -> int:
+    """Return the size of a value written out as JSON, or raise if it is over limit.
+
+    The size is one per item plus one per string character. Shared references are
+    counted every time they are reached, because saving the value repeats them.
+    """
+    budget = limit
+    stack = [value]
+    while stack:
+        item = stack.pop()
+        budget -= 1
+        if isinstance(item, str):
+            budget -= len(item)
+        elif isinstance(item, dict):
+            stack.extend(item.keys())
+            stack.extend(item.values())
+        elif isinstance(item, (list, tuple, set, frozenset)):
+            stack.extend(item)
+        if budget < 0:
+            raise ValueError(f"Result is too large (limit is {limit} values)")
+    return limit - budget
+
 
 def resolve_path(data: Any, path: str) -> Any:
     """Extract a value from nested dictionary/list using path like '$.user.name' or 'user.name'."""
@@ -37,10 +63,18 @@ def interpolate_template(template_str: str, data: Any) -> str:
 
     import re
 
+    length = len(template_str)
+
     def replace_match(match: re.Match) -> str:
+        nonlocal length
         var_path = match.group(1).strip()
         val = resolve_path(data, var_path)
-        return "" if val is None else str(val)
+        text = "" if val is None else str(val)
+        length += len(text)
+        # Checked while expanding: repeating {$} many times must not build a huge string.
+        if length > MAX_INTERPOLATED_LENGTH:
+            raise ValueError(f"Template result is longer than {MAX_INTERPOLATED_LENGTH} characters")
+        return text
 
     return re.sub(r"\{([^}]+)\}", replace_match, template_str)
 
