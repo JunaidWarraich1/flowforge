@@ -5,6 +5,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.v1.router import api_router
+from app.core.body_limit import BodySizeLimitMiddleware
 from app.core.config import settings
 from app.db.session import clean_db_url, engine
 
@@ -26,6 +27,9 @@ app = FastAPI(
     version="1.0.0",
     lifespan=lifespan,
 )
+
+# Added before CORS so that CORS is the outer layer and a 413 answer still carries CORS headers.
+app.add_middleware(BodySizeLimitMiddleware)
 
 # CORS Middleware: only the origins listed in BACKEND_CORS_ORIGINS are allowed.
 # An empty list means no browser origin is allowed (never "*" together with credentials).
