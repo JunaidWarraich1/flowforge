@@ -13,7 +13,6 @@ from app.schemas.user import (
 )
 from app.schemas.workflow import (
     EdgeData,
-    GraphData,
     NodeData,
     WorkflowCreate,
     WorkflowListResponse,
@@ -29,7 +28,6 @@ __all__ = [
     "ExecutionListResponse",
     "ExecutionResponse",
     "ExecutionSummary",
-    "GraphData",
     "NodeData",
     "NodeExecutionResponse",
     "TokenResponse",

@@ -2,7 +2,7 @@ import uuid
 from datetime import datetime
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
 from app.models.workflow import WorkflowStatus
 
@@ -23,26 +23,47 @@ class EdgeData(BaseModel):
     label: str | None = None
 
 
-class GraphData(BaseModel):
-    nodes: list[dict[str, Any]] = Field(default_factory=list)
-    edges: list[dict[str, Any]] = Field(default_factory=list)
-
-
 MAX_GRAPH_NODES = 100
 MAX_GRAPH_EDGES = 300
 MAX_NAME_LENGTH = 200  # same as the workflows.name column
 MAX_DESCRIPTION_LENGTH = 5000
 
 
-def check_graph_size(graph: dict[str, Any] | None) -> dict[str, Any] | None:
+def _check_items(items: Any, model: type[BaseModel], kind: str) -> list:
+    """Check every node or edge has the right shape and its own id."""
+    if not isinstance(items, list):
+        raise ValueError(f"Graph {kind}s must be a list")
+    parsed = []
+    seen: set[str] = set()
+    for position, item in enumerate(items):
+        try:
+            value = model.model_validate(item)
+        except ValidationError as error:
+            field = ".".join(str(part) for part in error.errors()[0]["loc"]) or "value"
+            raise ValueError(f"Invalid {kind} at position {position}: check {field}") from error
+        if not value.id:
+            raise ValueError(f"Invalid {kind} at position {position}: id is empty")
+        if value.id in seen:
+            raise ValueError(f"Two {kind}s have the same id: {value.id[:80]}")
+        seen.add(value.id)
+        parsed.append(value)
+    return parsed
+
+
+def check_graph(graph: dict[str, Any] | None) -> dict[str, Any] | None:
     if graph is None:
         return graph
-    nodes = graph.get("nodes")
-    edges = graph.get("edges")
+    nodes = graph.get("nodes", [])
+    edges = graph.get("edges", [])
     if isinstance(nodes, list) and len(nodes) > MAX_GRAPH_NODES:
         raise ValueError(f"A workflow can have at most {MAX_GRAPH_NODES} nodes")
     if isinstance(edges, list) and len(edges) > MAX_GRAPH_EDGES:
         raise ValueError(f"A workflow can have at most {MAX_GRAPH_EDGES} edges")
+
+    node_ids = {node.id for node in _check_items(nodes, NodeData, "node")}
+    for edge in _check_items(edges, EdgeData, "edge"):
+        if edge.source not in node_ids or edge.target not in node_ids:
+            raise ValueError(f"Edge {edge.id[:80]} points to a node that does not exist")
     return graph
 
 
@@ -53,8 +74,8 @@ class WorkflowCreate(BaseModel):
 
     @field_validator("graph")
     @classmethod
-    def validate_graph_size(cls, v: dict[str, Any] | None) -> dict[str, Any] | None:
-        return check_graph_size(v)
+    def validate_graph(cls, v: dict[str, Any] | None) -> dict[str, Any] | None:
+        return check_graph(v)
 
     @field_validator("name")
     @classmethod
@@ -73,8 +94,8 @@ class WorkflowUpdate(BaseModel):
 
     @field_validator("graph")
     @classmethod
-    def validate_graph_size(cls, v: dict[str, Any] | None) -> dict[str, Any] | None:
-        return check_graph_size(v)
+    def validate_graph(cls, v: dict[str, Any] | None) -> dict[str, Any] | None:
+        return check_graph(v)
 
     @field_validator("name")
     @classmethod

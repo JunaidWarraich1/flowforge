@@ -45,6 +45,7 @@ FlowForge validates canvas graphs as **Directed Acyclic Graphs (DAGs)** using Ka
 - **Conditional Branching:** Condition nodes evaluate expressions (`eq`, `neq`, `gt`, `lt`, `gte`, `lte`, `contains`, `exists`, `not_exists`) and activate `true` or `false` handles, marking deactivated downstream paths as `skipped`.
 - **Safe Cancellation & Timeouts:** The cancel endpoint stops the running task first (even in the middle of an HTTP request or a delay) and only then marks the run `cancelled`; if the task has not stopped after 10 seconds it returns `409` and leaves the status unchanged. The executor also checks cancellation before each node and uses a single conditional `UPDATE` in `_finish_execution()` so terminal states (`completed`, `failed`, `cancelled`) are never overwritten. Executions exceeding `EXECUTION_TIMEOUT_SECONDS` (default `300s`) mark running node rows `failed` and terminate cleanly.
 - **Execution & Graph Limits:** Graph payloads are capped at **100 nodes** and **300 edges** (`422`). Active runs are capped via `MAX_ACTIVE_EXECUTIONS_PER_USER` (default `5`) and `MAX_CONCURRENT_EXECUTIONS` (default `20`), returning `429` when exceeded (stale rows older than `2 * EXECUTION_TIMEOUT_SECONDS` are ignored).
+- **Graph Validation:** Saving or running a workflow with a malformed node or edge, a repeated id, or an edge to a missing node returns `422`.
 - **Output Limits:** A node's output is capped at **5,000,000** (items plus string characters) and a whole run at **20,000,000**, and a `{...}` template cannot expand past 5,000,000 characters. A run that goes over fails.
 - **Run Snapshots:** Each execution stores a copy of the workflow graph taken when it is triggered (`executions.graph_snapshot`), so editing a workflow afterwards does not change a pending or running run. Runs created before migration `0002` have no snapshot and use the current graph.
 - **Restricted Code Node (Off by Default):** Disabled unless `ENABLE_CODE_NODE=true`. When enabled, scripts run in a worker thread under a pure-Python **restricted AST interpreter** (no `eval`/`exec`, no `import`, no `def`/`class`/`lambda`/`with`, no `_`-prefixed identifiers, no `str % ...`, and no attribute reads outside explicit container/string methods) with hard bounds on steps (`10,000`), nesting depth (`50`), integer size (`4,096` bits / `1,000` string digits), strings (`100,000` chars), collections (`100,000` items), exponents/shifts (`1,000`), and timeouts (`30s` max). The size of the final result is also capped (`1,000,000` values, counted through shared references, so `a = [a, a]` loops cannot build a huge result from a tiny object). **It is not an OS-level sandbox and should not be enabled for untrusted users.**
@@ -118,7 +119,7 @@ flowforge/
 │   │   ├── schemas/             # Pydantic v2 request/response contracts & graph size limits
 │   │   ├── services/engine/     # DAG graph, executor, runner, and node handlers
 │   │   └── main.py              # FastAPI app factory & lifespan
-│   ├── tests/                   # Pytest suite (234 tests, in-memory SQLite or PostgreSQL + offline fake DNS/HTTP)
+│   ├── tests/                   # Pytest suite (244 tests, in-memory SQLite or PostgreSQL + offline fake DNS/HTTP)
 │   ├── .env.example             # Backend environment template
 │   ├── alembic.ini              # Alembic configuration
 │   ├── Dockerfile               # Multi-stage Python 3.11 build (runs alembic upgrade head)
@@ -220,7 +221,7 @@ docker compose up --build
 ## Verification Status & Known Limits
 
 ### Verification Coverage
-- **Backend tests (`python -m pytest -q`):** **233 tests** pass, and 1 PostgreSQL-only test is skipped, using an isolated in-memory SQLite database (`StaticPool`) and offline fake DNS/HTTP fixtures in `backend/tests/conftest.py`. CI also runs the suite on PostgreSQL 16 (**234 tests**): set `TEST_DATABASE_URL` to a database with `test` in its name (its tables are dropped afterwards). Migrations are also tested for upgrade/downgrade and SQLAlchemy model parity.
+- **Backend tests (`python -m pytest -q`):** **243 tests** pass, and 1 PostgreSQL-only test is skipped, using an isolated in-memory SQLite database (`StaticPool`) and offline fake DNS/HTTP fixtures in `backend/tests/conftest.py`. CI also runs the suite on PostgreSQL 16 (**244 tests**): set `TEST_DATABASE_URL` to a database with `test` in its name (its tables are dropped afterwards). Migrations are also tested for upgrade/downgrade and SQLAlchemy model parity.
 - **Backend lint & format:** Verified with `ruff check .` and `ruff format --check .` (configured in `backend/ruff.toml`, CI runs on Python 3.11).
 - **Frontend build:** Verified with `npm run build` (`tsc -b && vite build`). **No frontend linter (ESLint) is configured.**
 - **Not verified in CI/local:** Full `docker compose up --build` runtime stack has not been executed inside Docker locally (the Alembic + Uvicorn startup sequence was tested outside Docker against PostgreSQL 16 and SQLite).

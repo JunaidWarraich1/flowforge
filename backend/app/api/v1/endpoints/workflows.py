@@ -18,6 +18,7 @@ from app.schemas.workflow import (
     WorkflowResponse,
     WorkflowSummary,
     WorkflowUpdate,
+    check_graph,
 )
 from app.services.engine.runner import count_active_executions, execution_slot, launch_execution
 
@@ -71,7 +72,10 @@ async def list_workflows(
 
     items = []
     for wf in workflows:
-        nodes = (wf.graph or {}).get("nodes", []) if isinstance(wf.graph, dict) else []
+        # Rows saved before graphs were validated may hold anything.
+        nodes = wf.graph.get("nodes") if isinstance(wf.graph, dict) else None
+        if not isinstance(nodes, list):
+            nodes = []
         node_count = len(nodes)
         items.append(
             WorkflowSummary(
@@ -238,6 +242,12 @@ async def execute_workflow(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Workflow not found",
         )
+
+    # A workflow saved before graphs were validated must not run half of itself.
+    try:
+        check_graph(workflow.graph)
+    except ValueError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
 
     async with execution_slot(db):
         if (
