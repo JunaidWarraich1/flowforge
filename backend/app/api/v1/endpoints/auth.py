@@ -4,6 +4,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_user, get_db
+from app.core.login_limit import clear_attempts, register_attempt
 from app.core.security import (
     create_access_token,
     create_refresh_token,
@@ -93,6 +94,16 @@ async def login(
             detail="Email/username and password are required.",
         )
 
+    client_host = request.client.host if request.client else "unknown"
+    key = (str(email).lower()[:320], client_host)
+    wait_seconds = register_attempt(key)
+    if wait_seconds:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Too many failed login attempts. Please try again later.",
+            headers={"Retry-After": str(wait_seconds)},
+        )
+
     stmt = select(User).where(User.email == str(email).lower())
     result = await db.execute(stmt)
     user = result.scalar_one_or_none()
@@ -103,6 +114,8 @@ async def login(
             detail="Incorrect email or password",
             headers={"WWW-Authenticate": "Bearer"},
         )
+
+    clear_attempts(key)
 
     access_token = create_access_token(subject=str(user.id))
     refresh_token = create_refresh_token(subject=str(user.id))

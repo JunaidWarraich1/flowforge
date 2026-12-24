@@ -302,6 +302,7 @@ export const NodeConfigPanel: React.FC = () => {
                 <option value="lte">Less or equal (lte)</option>
                 <option value="contains">Contains (contains)</option>
                 <option value="exists">Exists (exists)</option>
+                <option value="not_exists">Does not exist (not_exists)</option>
               </select>
             </div>
 
@@ -320,17 +321,6 @@ export const NodeConfigPanel: React.FC = () => {
 
         {nodeType === 'transform' && (
           <div className="space-y-4">
-            <div className="space-y-1.5">
-              <label className="text-xs font-semibold text-slate-300 uppercase tracking-wider">
-                Root Expression (JMESPath / JSONPath)
-              </label>
-              <Input
-                value={config.expression || ''}
-                onChange={(e) => setConfig({ ...config, expression: e.target.value })}
-                placeholder="$.data or $.users"
-              />
-            </div>
-
             <div className="space-y-2">
               <div className="flex items-center justify-between">
                 <label className="text-xs font-semibold text-slate-300 uppercase tracking-wider">

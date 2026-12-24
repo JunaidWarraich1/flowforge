@@ -48,7 +48,6 @@ const getDefaultConfig = (type: NodeType): any => {
       };
     case 'transform':
       return {
-        expression: '$.data',
         mappings: [{ source: '$.id', target: '$.record_id' }],
       };
     case 'condition':

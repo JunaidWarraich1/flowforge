@@ -54,7 +54,6 @@ export interface FieldMapping {
 }
 
 export interface TransformConfig {
-  expression: string;
   mappings: FieldMapping[];
 }
 
