@@ -1,3 +1,4 @@
+import json
 import socket
 
 import httpx
@@ -226,3 +227,25 @@ async def test_post_becomes_get_after_a_303_redirect(monkeypatch):
     assert seen[0][0] == "POST"
     assert seen[0][1] != b""
     assert seen[1] == ("GET", b"")
+
+
+@pytest.mark.asyncio
+async def test_json_body_typed_in_the_editor_is_sent_as_written(monkeypatch):
+    received = []
+
+    def handler(request):
+        received.append(request.content)
+        return httpx.Response(200)
+
+    use_mock_server(monkeypatch, handler)
+
+    await HttpRequestNode().execute(
+        {"name": "Ali"},
+        {
+            "url": "http://public.example/",
+            "method": "POST",
+            "body": '{"user": "{$.name}", "meta": {"tries": 1}}',
+        },
+    )
+
+    assert json.loads(received[0]) == {"user": "Ali", "meta": {"tries": 1}}

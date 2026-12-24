@@ -1,10 +1,8 @@
 import axios, { AxiosError, InternalAxiosRequestConfig } from 'axios';
 
-// Automatically detect production Vercel backend if environment variable is not injected at build time
-const rawBaseUrl =
-  import.meta.env.VITE_API_URL ||
-  import.meta.env.VITE_API_BASE_URL ||
-  'https://flowforge-orpin.vercel.app';
+// Set VITE_API_URL at build time for any deployment. Without it the app talks to a local backend
+// only, so a login token is never sent to a server the person running the app did not choose.
+const rawBaseUrl = import.meta.env.VITE_API_URL || 'http://localhost:8000';
 
 // Ensure base URL does not have duplicate trailing slashes or duplicate /api/v1
 export const API_BASE_URL = rawBaseUrl

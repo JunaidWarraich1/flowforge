@@ -99,7 +99,7 @@ See [`.env.example`](.env.example) and [`backend/.env.example`](backend/.env.exa
 | `MAX_ACTIVE_EXECUTIONS_PER_USER` | No | `5` | Per-user limit on active executions (`>= 1`). |
 | `EXECUTION_TIMEOUT_SECONDS` | No | `300` | Maximum duration for a single workflow execution (`>= 1`). |
 | `MAX_REQUEST_BODY_BYTES` | No | `1000000` | Largest request body the API accepts (`>= 1024`); bigger requests get `413`. |
-| `VITE_API_URL` | No | `http://localhost:8000` | Frontend API base URL for Vite builds. |
+| `VITE_API_URL` | For deployments | `http://localhost:8000` | Frontend API base URL, read when the frontend is built. The WebSocket address is derived from it. **Set it in your hosting settings (for example Vercel) before building**, or the site will try to reach `localhost`. |
 
 ---
 
@@ -118,7 +118,7 @@ flowforge/
 │   │   ├── schemas/             # Pydantic v2 request/response contracts & graph size limits
 │   │   ├── services/engine/     # DAG graph, executor, runner, and node handlers
 │   │   └── main.py              # FastAPI app factory & lifespan
-│   ├── tests/                   # Pytest suite (226 tests, in-memory SQLite or PostgreSQL + offline fake DNS/HTTP)
+│   ├── tests/                   # Pytest suite (234 tests, in-memory SQLite or PostgreSQL + offline fake DNS/HTTP)
 │   ├── .env.example             # Backend environment template
 │   ├── alembic.ini              # Alembic configuration
 │   ├── Dockerfile               # Multi-stage Python 3.11 build (runs alembic upgrade head)
@@ -220,7 +220,7 @@ docker compose up --build
 ## Verification Status & Known Limits
 
 ### Verification Coverage
-- **Backend tests (`python -m pytest -q`):** **225 tests** pass, and 1 PostgreSQL-only test is skipped, using an isolated in-memory SQLite database (`StaticPool`) and offline fake DNS/HTTP fixtures in `backend/tests/conftest.py`. CI also runs the suite on PostgreSQL 16 (**226 tests**): set `TEST_DATABASE_URL` to a database with `test` in its name (its tables are dropped afterwards). Migrations are also tested for upgrade/downgrade and SQLAlchemy model parity.
+- **Backend tests (`python -m pytest -q`):** **233 tests** pass, and 1 PostgreSQL-only test is skipped, using an isolated in-memory SQLite database (`StaticPool`) and offline fake DNS/HTTP fixtures in `backend/tests/conftest.py`. CI also runs the suite on PostgreSQL 16 (**234 tests**): set `TEST_DATABASE_URL` to a database with `test` in its name (its tables are dropped afterwards). Migrations are also tested for upgrade/downgrade and SQLAlchemy model parity.
 - **Backend lint & format:** Verified with `ruff check .` and `ruff format --check .` (configured in `backend/ruff.toml`, CI runs on Python 3.11).
 - **Frontend build:** Verified with `npm run build` (`tsc -b && vite build`). **No frontend linter (ESLint) is configured.**
 - **Not verified in CI/local:** Full `docker compose up --build` runtime stack has not been executed inside Docker locally (the Alembic + Uvicorn startup sequence was tested outside Docker against PostgreSQL 16 and SQLite).

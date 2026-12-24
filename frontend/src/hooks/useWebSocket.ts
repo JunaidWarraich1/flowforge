@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react';
 import { useExecutionStore } from '../stores/executionStore';
 import { useCanvasStore } from '../stores/canvasStore';
 import { executionsApi } from '../api/executions';
+import { API_BASE_URL } from '../api/client';
 import { WebSocketMessage } from '../types';
 
 export const useExecutionWebSocket = (executionId: string | null) => {
@@ -25,8 +26,9 @@ export const useExecutionWebSocket = (executionId: string | null) => {
     const token = localStorage.getItem('flowforge_token') || '';
 
     // Calculate WS URL
+    // http becomes ws and https becomes wss, on the same server as the API.
     const wsBase =
-      import.meta.env.VITE_WS_URL || 'wss://flowforge-orpin.vercel.app/api/v1/ws';
+      import.meta.env.VITE_WS_URL || `${API_BASE_URL.replace(/^http/, 'ws')}/api/v1/ws`;
     const wsUrl = `${wsBase}/executions/${executionId}?token=${encodeURIComponent(
       token
     )}`;
