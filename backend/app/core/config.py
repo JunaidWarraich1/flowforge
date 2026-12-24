@@ -12,6 +12,8 @@ class Settings(BaseSettings):
     MAX_ACTIVE_EXECUTIONS_PER_USER: int = Field(default=5, ge=1)
     EXECUTION_TIMEOUT_SECONDS: int = Field(default=300, ge=1)
     MAX_REQUEST_BODY_BYTES: int = Field(default=1_000_000, ge=1024)
+    LOGIN_MAX_ATTEMPTS: int = Field(default=5, ge=1)
+    LOGIN_WINDOW_SECONDS: int = Field(default=300, ge=1)
     DATABASE_URL: str
 
     JWT_SECRET_KEY: str

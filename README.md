@@ -99,6 +99,8 @@ See [`.env.example`](.env.example) and [`backend/.env.example`](backend/.env.exa
 | `MAX_CONCURRENT_EXECUTIONS` | No | `20` | Global limit on active (`pending`/`running`) executions (`>= 1`). |
 | `MAX_ACTIVE_EXECUTIONS_PER_USER` | No | `5` | Per-user limit on active executions (`>= 1`). |
 | `EXECUTION_TIMEOUT_SECONDS` | No | `300` | Maximum duration for a single workflow execution (`>= 1`). |
+| `LOGIN_MAX_ATTEMPTS` | No | `5` | Failed logins allowed per email and client address before `429` (`>= 1`). |
+| `LOGIN_WINDOW_SECONDS` | No | `300` | Time window for that limit, in seconds (`>= 1`). |
 | `MAX_REQUEST_BODY_BYTES` | No | `1000000` | Largest request body the API accepts (`>= 1024`); bigger requests get `413`. |
 | `VITE_API_URL` | For deployments | `http://localhost:8000` | Frontend API base URL, read when the frontend is built. The WebSocket address is derived from it. **Set it in your hosting settings (for example Vercel) before building**, or the site will try to reach `localhost`. |
 
@@ -119,7 +121,7 @@ flowforge/
 │   │   ├── schemas/             # Pydantic v2 request/response contracts & graph size limits
 │   │   ├── services/engine/     # DAG graph, executor, runner, and node handlers
 │   │   └── main.py              # FastAPI app factory & lifespan
-│   ├── tests/                   # Pytest suite (244 tests, in-memory SQLite or PostgreSQL + offline fake DNS/HTTP)
+│   ├── tests/                   # Pytest suite (247 tests, in-memory SQLite or PostgreSQL + offline fake DNS/HTTP)
 │   ├── .env.example             # Backend environment template
 │   ├── alembic.ini              # Alembic configuration
 │   ├── Dockerfile               # Multi-stage Python 3.11 build (runs alembic upgrade head)
@@ -221,7 +223,7 @@ docker compose up --build
 ## Verification Status & Known Limits
 
 ### Verification Coverage
-- **Backend tests (`python -m pytest -q`):** **243 tests** pass, and 1 PostgreSQL-only test is skipped, using an isolated in-memory SQLite database (`StaticPool`) and offline fake DNS/HTTP fixtures in `backend/tests/conftest.py`. CI also runs the suite on PostgreSQL 16 (**244 tests**): set `TEST_DATABASE_URL` to a database with `test` in its name (its tables are dropped afterwards). Migrations are also tested for upgrade/downgrade and SQLAlchemy model parity.
+- **Backend tests (`python -m pytest -q`):** **246 tests** pass, and 1 PostgreSQL-only test is skipped, using an isolated in-memory SQLite database (`StaticPool`) and offline fake DNS/HTTP fixtures in `backend/tests/conftest.py`. CI also runs the suite on PostgreSQL 16 (**247 tests**): set `TEST_DATABASE_URL` to a database with `test` in its name (its tables are dropped afterwards). Migrations are also tested for upgrade/downgrade and SQLAlchemy model parity.
 - **Backend lint & format:** Verified with `ruff check .` and `ruff format --check .` (configured in `backend/ruff.toml`, CI runs on Python 3.11).
 - **Frontend build:** Verified with `npm run build` (`tsc -b && vite build`). **No frontend linter (ESLint) is configured.**
 - **Not verified in CI/local:** Full `docker compose up --build` runtime stack has not been executed inside Docker locally (the Alembic + Uvicorn startup sequence was tested outside Docker against PostgreSQL 16 and SQLite).
@@ -238,7 +240,7 @@ docker compose up --build
 6. **Public Demo Account:** The login page has a 1-click demo button that signs in as `demo@flowforge.dev` with a password that is visible in the frontend source on purpose. Treat that account as public and never store anything private in it. It must stay a normal `user` account: never give it the `admin` role.
 7. **Dependency Advisories (checked with `pip-audit` and `npm audit` on 2026-12-23):** `python-jose` 3.5.0 (algorithm confusion with asymmetric keys) and `ecdsa` (Minerva timing attack on ECDSA signing) have no fixed release; FlowForge signs tokens with HS256 and a shared secret only, so neither code path is used. `react-router-dom` 6.x has open-redirect and regex-slowdown (ReDoS) advisories fixed only in 7.x; FlowForge only navigates to fixed paths and server-generated IDs, never to user-supplied URLs, and the 7.x upgrade has not been tested in a browser. `vite` 5 (reported as critical) and `esbuild` have advisories about the development server started by `npm run dev`; they do not affect the production build, which is plain static files, but do not expose `npm run dev` to an untrusted network. Fixing them needs Vite 8, a major upgrade that has not been tested. `dompurify`, which `monaco-editor` pins to a vulnerable version, is forced to `3.5.1` with an `overrides` entry in `frontend/package.json`.
 8. **Transitive Dependencies:** Direct packages in `backend/requirements.txt` and `backend/requirements-test.txt` are pinned with `==`, whereas transitive sub-dependencies are not locked in a separate lockfile.
-9. **No Login Rate Limiting:** There is no limit on failed login attempts and no account lockout, so a determined attacker could try many passwords. Put a rate limit in front of the API (for example at the reverse proxy or the hosting platform) before exposing it to untrusted users.
+9. **Login Rate Limit Is Basic:** After `LOGIN_MAX_ATTEMPTS` (default 5) failed logins for one email from one client address within `LOGIN_WINDOW_SECONDS` (default 300), further attempts get `429`. The counts are kept in memory, so they reset on restart and are not shared between processes. Behind a reverse proxy all clients can appear as one address, so someone could lock a known email (including the demo account) for the window. It does not stop one client trying many different emails; use a proxy or platform rate limit for that.
 
 ---
 
