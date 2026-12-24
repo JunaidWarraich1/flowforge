@@ -217,7 +217,7 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
   },
 
   setGraph: (graph: GraphData) => {
-    const nodes: Node[] = (graph.nodes || []).map((n) => ({
+    const nodes: Node[] = (Array.isArray(graph.nodes) ? graph.nodes : []).map((n) => ({
       id: n.id,
       type: n.type,
       position: n.position || { x: 100, y: 100 },
@@ -228,7 +228,7 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
       },
     }));
 
-    const edges: Edge[] = (graph.edges || []).map((e) => ({
+    const edges: Edge[] = (Array.isArray(graph.edges) ? graph.edges : []).map((e) => ({
       id: e.id,
       source: e.source,
       target: e.target,
